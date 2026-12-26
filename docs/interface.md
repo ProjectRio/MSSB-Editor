@@ -28,9 +28,10 @@ thing is, and never need to know which file it is in:
   time, also Restore everything and changes to added files. They last until the
   editor is closed or another game is opened. A file that another program changed
   after the edit is left as it is.
-- **Game and settings**: choose a disc image, an extracted folder or a decomp
-  folder, prepare it for editing, set the emulator that Play starts (Dolphin or
-  Rio), and check for updates.
+- **Game and settings**: three parts. **Game** shows what is open and its next
+  step, and opens a disc image, an extracted folder or a copy of mssb-dtk.
+  **Emulator** sets what Play starts (Dolphin or Rio). **Updates** checks for a
+  new version.
 
 The archive map in **All files** is a strip of ZZZZ.dat with every file drawn
 to scale and coloured by kind, gaps dark. Hovering names a block, clicking

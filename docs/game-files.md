@@ -11,8 +11,8 @@ with `mssbtool editor game <path>`. The choice is saved in `config.json` in the 
 folder (see [development.md](development.md#folders-and-settings)). Any of
 these works:
 
-- A disc image: .iso, .gcm, .ciso, .rvz, .wia, .gcz or .wbfs. Drag it onto that page, use *Browse for ISO...*, pick it in
-  the in-page file explorer, or type the path. Everything can be viewed straight out
+- A disc image: .iso, .gcm, .ciso, .rvz, .wia, .gcz or .wbfs. Drag it onto that page, use *Choose disc image…*, or open
+  *Type a path or look through folders*. Everything can be viewed straight out
   of the image. Nothing is extracted.
 - An extracted folder. Use Dolphin's *Extract Files* layout (`files/` and `sys/` side
   by side, or the `files/` folder itself) or a GameCube Rebuilder root (`&&systemdata/`).
@@ -32,8 +32,8 @@ The decomp repo is not required. The index ships with the program, and a rebuild
 decompresses the RELs out of `aaaa.dat` itself. Symbol names are only added when the
 decomp repo is present as a sibling `MSSB Decomp` folder or through `MSSB_DECOMP`.
 
-Drag-and-drop of paths and the native Browse dialogs work in the app. The in-page
-explorer is there when a native dialog is not available.
+*Type a path or look through folders* is there for when the system's file dialog isn't
+available.
 
 ## Versions of the game
 

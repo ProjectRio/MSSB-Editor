@@ -15,7 +15,10 @@
   let job = $state<Job | null>(null)
   let busy = $state(false)
 
+  let form = $state<HTMLElement>()
+
   $effect(() => { if (open && !tools) look() })
+  $effect(() => { form?.scrollIntoView({ block: 'nearest' }) })
   async function look() {
     try {
       tools = await api.modTools()
@@ -47,10 +50,13 @@
   }
 </script>
 
-<details class="start" bind:open>
-  <summary><h2>Start a code mod</h2></summary>
-  <div class="card">
-    <p class="dim">Makes a new copy of the game's C source, <a href="https://github.com/ProjectRio/mssb-dtk" target="_blank">mssb-dtk</a>, for you to change. It is about 60 MB, and 500 MB more with the disc extracted.</p>
+{#if open}
+  <div class="card start" bind:this={form}>
+    <div class="row">
+      <h2>Start a code mod</h2>
+      <button class="close" disabled={busy} onclick={() => (open = false)}>Close</button>
+    </div>
+    <p class="dim">Makes a new copy of the game's C source, <a href="https://github.com/ProjectRio/mssb-dtk" target="_blank">mssb-dtk</a>, for you to change. If you already have one, open it with <b>Open clone or fork…</b> instead. It is about 60 MB, and 500 MB more with the disc extracted.</p>
     <label for="mod-folder">New folder</label>
     <div class="row">
       <input id="mod-folder" type="text" bind:value={folder} disabled={busy}>
@@ -84,13 +90,12 @@
     </div>
     {#if err}<p class="warn">{err}</p>{/if}
   </div>
-</details>
+{/if}
 
 <style>
-  .start { margin: 12px 0; }
-  .start > summary { cursor: pointer; color: var(--dim); margin: 4px 0 8px; }
-  .start > summary h2 { display: inline; margin: 0; font-size: 15px; }
-  .card { display: grid; gap: 8px; }
+  .start { margin: 12px 0; display: grid; gap: 8px; }
+  .start h2 { margin: 0; }
+  .close { margin-left: auto; }
   .card p { margin: 0; }
   label { color: var(--dim); font-size: 13px; }
   .row input { flex: 1; min-width: 260px; }

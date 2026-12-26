@@ -11,10 +11,8 @@ sounds, text and numbers of the game can all be changed. What it leaves out is u
 
 - [ ] **Songs from a real music program.** The MIDI import works with test files. A song
       exported from Ableton Live still has to be tried in the game.
-- [ ] **A walk through the packaged app** as a new user, with a fresh settings folder:
-      every page, import, undo, restore, build and play.
-- [ ] **A test checklist** for people, with what couldn't be tested by script: the file
-      dialogs, a music program, a console.
+- [ ] **A person's test of the packaged app**, with what a script couldn't do: the file
+      dialogs, a music program, the installer.
 
 ## After v1.0
 

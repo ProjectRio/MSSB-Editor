@@ -6,8 +6,8 @@ people who change the game's files in the editor or from the command line.
 
 ## Replacing a file
 
-The game folder has to be ready for editing. Use **Prepare for editing** in **Game and
-settings**, or run `mssbtool editor dump --only ZZZZ.dat,aaaa.dat`. After that, any entry in
+The game folder has to be ready for editing. For a disc image, use **Extract the whole
+game** in **Game and settings**, or run `mssbtool editor dump --only ZZZZ.dat,aaaa.dat`. After that, any entry in
 ZZZZ.dat and any file you added can be replaced. From the command line:
 
 ```bash
