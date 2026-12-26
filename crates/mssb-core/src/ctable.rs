@@ -458,11 +458,12 @@ impl Source {
         self.defs.keys().map(String::as_str)
     }
 
-    /// The number type the file gives the table. None for a struct or a pointer.
-    pub fn number_type(&self, name: &str) -> Option<&'static str> {
+    /// The number type the file gives the table, and the dimension a type such as `VecXYZ`
+    /// adds. None for a struct or a pointer.
+    pub fn number_type(&self, name: &str) -> Option<(&'static str, Option<usize>)> {
         let &(line, start, _) = self.defs.get(name)?;
         let before = std::str::from_utf8(&self.code[line..start]).ok()?;
-        srcindex::number_type(before).map(|(ty, _)| ty)
+        srcindex::number_type(before)
     }
 
     /// The table's elements in order, `dims` giving its shape ([] for a single value).
@@ -500,6 +501,24 @@ impl Source {
         let &(line, start, _) = self.defs.get(name)?;
         let before = std::str::from_utf8(&self.code[line..start]).ok()?;
         srcindex::record_type(before)
+    }
+
+    /// What the file writes in the brackets after the table's name.
+    pub fn dims(&self, name: &str) -> Vec<&str> {
+        let mut out = Vec::new();
+        let Some(&(_, start, eq)) = self.defs.get(name) else {
+            return out;
+        };
+        let mut rest = std::str::from_utf8(&self.code[start + name.len()..eq]).unwrap_or("");
+        while let Some((dim, more)) = rest
+            .trim_start()
+            .strip_prefix('[')
+            .and_then(|t| t.split_once(']'))
+        {
+            out.push(dim.trim());
+            rest = more;
+        }
+        out
     }
 
     /// `read` for a table of structs: `shape` is one of them, and each of its values is a cell.
@@ -777,7 +796,7 @@ s16 b[1] = { 4 };
                 ,
             3,
         );
-        let ty = |n| src.number_type(n);
+        let ty = |n| src.number_type(n).map(|t| t.0);
         assert_eq!(
             [ty("a"), ty("b"), ty("c"), ty("d"), ty("e")],
             [Some("s16"), Some("f32"), None, Some("u32"), None]
@@ -829,7 +848,7 @@ char letters[2] = {'a', 'b'};
             };
             src.read(n, d).unwrap().iter().map(one).collect()
         };
-        assert_eq!(src.number_type("names"), Some("char"));
+        assert_eq!(src.number_type("names"), Some(("char", None)));
         assert_eq!(
             get("names", &[3]),
             [Some(b"ONE".to_vec()), Some(b"TWO".to_vec()), None]
