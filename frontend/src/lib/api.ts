@@ -102,7 +102,7 @@ export interface CodeUse { file: string; line: number; fn: string | null }
 export interface FileUse { table: string; module: string; offset: number; file: string | null; line: number | null; debug: boolean; by: CodeUse[]; by_total: number }
 export type Cell = number | string | null
 export interface TableInfo {
-  key: string; name: string; title: string | null; group: string; module: string; file: string | null; line: number | null; type: string;
+  key: string; name: string; here: string | null; title: string | null; group: string; module: string; file: string | null; line: number | null; type: string;
   dims: number[]; count: number; note: string | null; help: string; curated: boolean; about: 'stadium' | 'character' | null; changed: boolean
 }
 export interface TableData {

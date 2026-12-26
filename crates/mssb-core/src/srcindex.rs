@@ -309,7 +309,7 @@ fn keep_used(structs: &mut Structs, symbols: &[Symbol]) {
 
 // ------------------------------------------------------------ symbol files --
 
-fn parse_hex(s: &str) -> Option<u64> {
+pub(crate) fn parse_hex(s: &str) -> Option<u64> {
     let t = s.trim();
     let t = t
         .strip_prefix("0x")
@@ -320,7 +320,7 @@ fn parse_hex(s: &str) -> Option<u64> {
 
 /// Reads one `symbols.txt`. Keeps only data objects with a size, outside .bss.
 /// A line looks like `name = .data:0x00004388; // type:object size:0x8C data:float`.
-fn read_symbols(file: &Path, module: &str, out: &mut Vec<Symbol>) -> Result<()> {
+pub(crate) fn read_symbols(file: &Path, module: &str, out: &mut Vec<Symbol>) -> Result<()> {
     let text = fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
     for line in text.lines() {
         let Some((name, rhs)) = line.split_once(" = ") else {

@@ -23,7 +23,7 @@ use serde_json::Value;
 use crate::chars;
 use crate::cmacro::FileMacros;
 use crate::cnames::{self, Constants, Names};
-use crate::cstruct::{self, FileDecls, Shape, POINTER};
+use crate::cstruct::{self, FileDecls, Flat, Shape, POINTER};
 use crate::ctable::{self, Cell, Literal, NewRow};
 use crate::ctext;
 use crate::cver;
@@ -32,6 +32,7 @@ use crate::edit::{self, edit_error, Editor, Ref};
 use crate::game::Game;
 use crate::index::{self, Binary};
 use crate::layout::Layout;
+use crate::own_names::{self, Name, OwnNames};
 use crate::srcindex::{self, SourceIndex, Symbol, Use, HEADER_DIRS};
 use crate::stadiums;
 
@@ -247,6 +248,8 @@ fn short(v: f32) -> f64 {
 pub struct TableInfo {
     pub key: String,
     pub name: String,
+    /// The open decomp folder's own name for it, when that is another one.
+    pub here: Option<String>,
     pub title: Option<String>,
     pub group: String,
     pub module: String,
@@ -427,6 +430,7 @@ impl Spec<'_> {
         TableInfo {
             key: self.key(),
             name: self.sym.name.clone(),
+            here: None,
             title: c.map(|c| c.title.clone()),
             group: c.map(|c| c.group.clone()).unwrap_or_default(),
             module: self.sym.module.clone(),
@@ -756,6 +760,8 @@ struct LastTree {
 
 static LAST_TREE: Mutex<Option<LastTree>> = Mutex::new(None);
 
+type LaidOut = HashMap<(String, String), Option<Arc<Flat>>>;
+
 /// The C files of a decomp folder, and which of them define each name.
 struct Tree {
     root: PathBuf,
@@ -763,6 +769,20 @@ struct Tree {
     decls: cstruct::Decls,
     names: Arc<Names>,
     by_name: HashMap<String, Vec<Arc<Source>>>,
+    /// What the folder calls each table, and the file it belongs to.
+    own: OwnNames,
+    /// The structs laid out so far, by type and the file that uses it.
+    laid_out: Mutex<LaidOut>,
+}
+
+/// A table in the folder's source, checked to be the one the index means.
+struct Found<'a> {
+    src: &'a Source,
+    /// The folder's own name for it.
+    name: &'a str,
+    /// How the source nests its values, where that isn't how the index does.
+    dims: Option<Vec<usize>>,
+    shape: Option<Arc<Flat>>,
 }
 
 impl Tree {
@@ -775,6 +795,16 @@ impl Tree {
         for dir in HEADER_DIRS {
             walk(&root.join(dir), "h", &mut headers);
         }
+        let code = headers.len();
+        let key = cver::BUILDS.iter().find(|b| b.version == version);
+        let key = key.map_or("", |b| b.key);
+        for (_, symbols, splits) in own_names::config_files(root, key) {
+            for f in [symbols, splits] {
+                if let Ok(m) = fs::metadata(&f) {
+                    headers.push((f, (m.modified().ok(), m.len())));
+                }
+            }
+        }
         let mut last = LAST_TREE.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(l) = last.as_ref() {
             if l.version == version && l.tree.root == root && l.files == headers {
@@ -783,7 +813,7 @@ impl Tree {
         }
         let mut macros = FileMacros::default();
         let mut consts = Constants::default();
-        for (f, stamp) in &headers {
+        for (f, stamp) in &headers[..code] {
             let decl = declarations(f, *stamp, version);
             if let (Ok((d, m, c)), Ok(rel)) = (decl, f.strip_prefix(root)) {
                 if f.extension().is_some_and(|e| e == "h") {
@@ -813,6 +843,8 @@ impl Tree {
             decls,
             names,
             by_name,
+            own: OwnNames::read(root, key),
+            laid_out: Mutex::default(),
         });
         *last = Some(LastTree {
             version,
@@ -822,15 +854,14 @@ impl Tree {
         tree
     }
 
-    /// The number type the source gives a table, by its own name or another one for it.
-    fn number_type(&self, src: &Source, name: &str) -> Option<&'static str> {
-        src.text.number_type(name).or_else(|| {
-            let ty = src.text.record_type(name)?;
-            let none = HashMap::new();
-            self.decls
-                .number(&ty, &self.rel(src), &none)
-                .map(|(t, _)| t)
-        })
+    /// The number type the source gives a table, by its own name or another one for it, and
+    /// the dimensions that the type has itself: `VecXYZ` is three numbers.
+    fn number_type(&self, src: &Source, name: &str) -> Option<(&'static str, Vec<usize>)> {
+        if let Some((ty, more)) = src.text.number_type(name) {
+            return Some((ty, more.into_iter().collect()));
+        }
+        let ty = src.text.record_type(name)?;
+        self.decls.number(&ty, &self.rel(src), &self.names.values)
     }
 
     fn rel(&self, src: &Source) -> String {
@@ -838,24 +869,136 @@ impl Tree {
         file.to_string_lossy().replace('\\', "/")
     }
 
-    /// Whether the folder declares a struct of the index, and the structs in it, the same way.
-    fn same_struct(&self, ix: &SourceIndex, name: &str, file: &str) -> bool {
-        let Some(s) = ix.structs.get(name) else {
-            return false;
+    /// The struct a type stands for in one of the folder's files.
+    fn flat(&self, ty: &str, file: &str) -> Option<Arc<Flat>> {
+        let mut known = self.laid_out.lock().unwrap_or_else(|e| e.into_inner());
+        let key = (ty.to_string(), file.to_string());
+        let lay_out = || {
+            let mut structs = cstruct::Structs::new();
+            let name = self
+                .decls
+                .layout(ty, file, &self.names.values, &mut structs)?;
+            Flat::new(&structs, &name).map(Arc::new)
         };
-        // a struct written inside another is part of that one's text
-        let same = name.contains('#') || self.decls.text(name, file) == Some(s.text.as_str());
-        let mut inner = s.fields.iter().filter(|f| ix.structs.contains_key(&f.ty));
-        same && inner.all(|f| self.same_struct(ix, &f.ty, file))
+        known.entry(key).or_insert_with(lay_out).clone()
     }
 
-    /// The file defining the table: the one the index names, or the only one that has it.
-    fn find(&self, sym: &Symbol) -> Option<&Arc<Source>> {
-        let v = self.by_name.get(&sym.name)?;
-        let named = sym.file.as_ref().map(|f| self.root.join(f));
-        let exact = v.iter().find(|s| named.as_ref() == Some(&s.path));
-        exact.or(if v.len() == 1 { v.first() } else { None })
+    /// The file defining the table and the folder's name for it, or why there is none.
+    fn find<'a>(&'a self, sym: &'a Symbol) -> std::result::Result<(&'a Source, &'a str), String> {
+        let Name::Known(name) = self.own.name(sym) else {
+            return Err(format!(
+                "This folder uses the name {} for something else, so this table can't be \
+                 changed here.",
+                sym.name
+            ));
+        };
+        let called = if name == sym.name {
+            String::new()
+        } else {
+            format!(", which it calls {name},")
+        };
+        let missing = format!(
+            "This folder's source doesn't define this table{called} or defines it more than \
+             once, so it can't be changed here."
+        );
+        let all = self.by_name.get(name).map_or(&[][..], |v| v);
+        let split = self.own.file(sym);
+        let found = match split {
+            Some(f) => all.iter().find(|s| self.rel(s).ends_with(&format!("/{f}"))),
+            None => {
+                let named = sym.file.as_ref().map(|f| self.root.join(f));
+                all.iter().find(|s| named.as_ref() == Some(&s.path))
+            }
+        };
+        // moved to another file. A name two tables share could be the other one there
+        let only = || match all {
+            [one] if !self.own.is_shared(name) => Some(one),
+            _ => None,
+        };
+        let src = found.or_else(only).ok_or(missing)?;
+        Ok((src, name))
     }
+
+    /// The table in the source, or why it can't be changed there. A folder can be made from
+    /// another commit, or be a mod that changed the table, so what the index says of it is
+    /// checked against the folder.
+    fn locate<'a>(
+        &'a self,
+        ix: &SourceIndex,
+        s: &Spec<'a>,
+    ) -> std::result::Result<Found<'a>, String> {
+        let (src, name) = self.find(s.sym)?;
+        // the same bytes as another type are other numbers
+        let number = self.number_type(src, name);
+        if s.sym.ty.is_some() && number.as_ref().map(|n| n.0) != s.sym.ty.as_deref() {
+            return Err(
+                "This folder's source is from another version of the decomp and writes this \
+                 table in another form, so it can't be changed here."
+                    .into(),
+            );
+        }
+        let mut found = Found {
+            src,
+            name,
+            dims: None,
+            shape: None,
+        };
+        let known = s.sym.record.as_deref();
+        if let Some(known) = known.and_then(|r| Flat::new(&ix.structs, r)) {
+            let own = src.text.record_type(name);
+            let own = own.and_then(|ty| self.flat(&ty, &self.rel(src)));
+            let unlike = match &own {
+                Some(own) => known.unlike(own),
+                None => Some("it isn't a struct the editor can read here".into()),
+            };
+            if let Some(how) = unlike {
+                return Err(format!(
+                    "This folder's source declares this table's struct in another way than \
+                     the decomp the editor knows, so it can't be changed here: {how}."
+                ));
+            }
+            found.shape = own;
+        } else if s.sym.ty.is_none() {
+            return Ok(found);
+        }
+        let known = &s.sym.dims;
+        let written = src.text.dims(name).into_iter();
+        let written = written.map(|d| srcindex::dimension(d, &self.names.values));
+        let of_type = number.into_iter().flat_map(|(_, d)| d).map(Some);
+        let own: Vec<Option<usize>> = written.chain(of_type).collect();
+        let Some(own) = same_rows(&own, known) else {
+            return Err(
+                "This folder's source gives this table another size than the decomp the editor \
+                 knows, so it can't be changed here."
+                    .into(),
+            );
+        };
+        // a shape written by hand stays as it is
+        found.dims = (s.dims == *known && own != *known).then_some(own);
+        Ok(found)
+    }
+}
+
+/// The dimensions a folder writes for a table (None for one it leaves out), when each of the
+/// values in `known` has the same place in them. The folder's table can be longer: the padding
+/// after a table was part of it before its size was known. Rows have to be as long as the ones
+/// known, unless one of the two is written as a plain list.
+fn same_rows(own: &[Option<usize>], known: &[usize]) -> Option<Vec<usize>> {
+    let count: usize = known.iter().product();
+    let written: usize = own.iter().flatten().product();
+    let own: Vec<usize> = match own.iter().filter(|d| d.is_none()).count() {
+        0 => own.iter().flatten().copied().collect(),
+        1 if written > 0 && count.is_multiple_of(written) => {
+            let left_out = count / written;
+            own.iter().map(|d| d.unwrap_or(left_out)).collect()
+        }
+        _ => return None,
+    };
+    // a dimension of one, such as the frame rate's, moves nothing
+    let long = |d: &[usize]| -> Vec<usize> { d.iter().copied().filter(|&n| n != 1).collect() };
+    let (a, b) = (long(&own), long(known));
+    let rows = a.len() < 2 || b.len() < 2 || a[1..] == b[1..];
+    (rows && own.iter().product::<usize>() >= count).then_some(own)
 }
 
 /// The files below a folder, with what tells whether one has changed. The folder's own
@@ -1056,6 +1199,14 @@ impl<'a> Values<'a> {
         Ok(from_source(tree, &self.ix, s, now))
     }
 
+    fn info(&self, s: &Spec<'_>, changed: bool) -> TableInfo {
+        let mut out = s.info(changed);
+        if let Some(Name::Known(n)) = self.tree.as_ref().map(|t| t.own.name(s.sym)) {
+            out.here = (n != out.name).then(|| n.to_string());
+        }
+        out
+    }
+
     fn changed(&self, s: &Spec<'_>) -> bool {
         if self.tree.is_none() {
             return self.originals.contains_key(&s.key());
@@ -1068,7 +1219,7 @@ impl<'a> Values<'a> {
         if self.ok {
             tables = all_specs(&self.ix)
                 .filter(|s| self.bytes(s).is_ok())
-                .map(|s| s.info(self.changed(&s)))
+                .map(|s| self.info(&s, self.changed(&s)))
                 .collect();
             tables.sort_by_key(|t| {
                 CURATED
@@ -1152,7 +1303,7 @@ impl<'a> Values<'a> {
             BTreeMap::new()
         };
         Ok(Table {
-            table: s.info(changed),
+            table: self.info(&s, changed),
             rows,
             cols,
             unit: c.map(|c| c.unit.clone()).unwrap_or_default(),
@@ -1236,9 +1387,11 @@ impl<'a> Values<'a> {
             return Ok(());
         }
         if let Some(tree) = &self.tree {
-            let src = tree
-                .find(s.sym)
-                .ok_or_else(|| anyhow!("{} isn't readable here", s.sym.name))?;
+            let found = match tree.locate(&self.ix, &s) {
+                Ok(f) => f,
+                Err(why) => return edit_error(why),
+            };
+            let src = found.src;
             let (mut numbers, mut texts) = (Vec::new(), Vec::new());
             // rows the source leaves out, up to the last changed one
             let mut rows: Vec<NewRow> = Vec::new();
@@ -1269,10 +1422,10 @@ impl<'a> Values<'a> {
                     _ => {}
                 }
             }
-            let cells = written_cells(&s, src)?;
+            let cells = written_cells(&s, &found)?;
             let out = src
                 .text
-                .write_cells(&s.sym.name, &cells, &numbers, &texts, &rows)?;
+                .write_cells(found.name, &cells, &numbers, &texts, &rows)?;
             let tmp = src.path.with_extension("c.tmp");
             fs::write(&tmp, out)?;
             fs::rename(&tmp, &src.path)?;
@@ -1301,8 +1454,8 @@ impl<'a> Values<'a> {
     /// The source file a decomp folder has the table in. None for an extracted game.
     pub fn source_of(&self, key: &str) -> Result<Option<PathBuf>> {
         let s = find(&self.ix, key)?;
-        let src = self.tree.as_ref().and_then(|t| t.find(s.sym));
-        Ok(src.map(|f| f.path.clone()))
+        let src = self.tree.as_ref().and_then(|t| t.find(s.sym).ok());
+        Ok(src.map(|(f, _)| f.path.clone()))
     }
 
     /// A table's bytes in an extracted game's code.
@@ -1352,12 +1505,16 @@ impl<'a> Values<'a> {
 }
 
 /// What the source writes for each cell.
-fn written_cells(s: &Spec<'_>, src: &Source) -> Result<Vec<Cell>> {
-    let Some(shape) = &s.shape else {
-        return src.text.read(&s.sym.name, &s.dims);
+fn written_cells(s: &Spec<'_>, f: &Found<'_>) -> Result<Vec<Cell>> {
+    let dims = f.dims.as_ref().unwrap_or(&s.dims);
+    let shape = f.shape.as_ref().map(|f| &f.shape);
+    let Some(shape) = s.shape.as_ref().map(|own| shape.unwrap_or(own)) else {
+        let mut all = f.src.text.read(f.name, dims)?;
+        all.truncate(s.count());
+        return Ok(all);
     };
-    let all = src.text.read_records(&s.sym.name, &s.dims, shape)?;
-    let per = all.len() / s.elements();
+    let all = f.src.text.read_records(f.name, dims, shape)?;
+    let per = all.len() / dims.iter().product::<usize>();
     let pick = |i: usize| all[i / s.fields.len() * per + s.field(i).index].clone();
     Ok((0..s.count()).map(pick).collect())
 }
@@ -1391,39 +1548,15 @@ fn from_source(tree: &Tree, ix: &SourceIndex, s: &Spec<'_>, now: Vec<Val>) -> Ce
         names: BTreeMap::new(),
         plain: Vec::new(),
     };
-    let Some(src) = tree.find(s.sym) else {
-        out.why_not = Some(
-            "This folder's source doesn't define this table, or defines it more than once, \
-             so it can't be changed here."
-                .into(),
-        );
-        return out;
-    };
-    // a folder made from another commit can store the same bytes as another type, and
-    // its numbers then mean something else
-    if s.sym.ty.is_some() && tree.number_type(src, &s.sym.name) != s.sym.ty.as_deref() {
-        out.why_not = Some(
-            "This folder's source is from another version of the decomp and writes this \
-             table in another form, so it can't be changed here."
-                .into(),
-        );
-        return out;
-    }
-    if let (Some(name), Some(_)) = (&s.sym.record, &s.shape) {
-        let file = tree.rel(src);
-        let here = src.text.record_type(&s.sym.name);
-        let here = here.and_then(|n| tree.decls.behind(&n, &file));
-        let bare = name.split('@').next();
-        if here.as_deref() != bare || !tree.same_struct(ix, name, &file) {
-            out.why_not = Some(
-                "This folder's source declares this table's struct in another way than the \
-                 decomp the editor knows, so it can't be changed here."
-                    .into(),
-            );
+    let found = match tree.locate(ix, s) {
+        Ok(f) => f,
+        Err(why) => {
+            out.why_not = Some(why);
             return out;
         }
-    }
-    let cells = match written_cells(s, src) {
+    };
+    let src = found.src;
+    let cells = match written_cells(s, &found) {
         Ok(c) => c,
         Err(e) => {
             out.why_not = Some(format!("This table can't be changed here: {e}."));
@@ -1495,7 +1628,9 @@ fn from_source(tree: &Tree, ix: &SourceIndex, s: &Spec<'_>, now: Vec<Val>) -> Ce
     if out.locked.len() == cells.len() {
         out.why_not = Some(plain.into());
     }
-    out.open = open_rows(s, &cells);
+    if found.dims.is_none() {
+        out.open = open_rows(s, &cells);
+    }
     if !out.names.is_empty() {
         out.plain = (0..cells.len())
             .filter(|&i| {
@@ -1731,6 +1866,196 @@ mod tests {
         // -1 is 255 in a u8
         assert_eq!(shown, [("None", 255.0), ("Mario", 0.0), ("Luigi", 1.0)]);
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A copy of the decomp with a release's `symbols.txt` and `splits.txt` for game.rel.
+    struct Copy(PathBuf);
+
+    impl Copy {
+        fn new(test: &str, symbols: &str, splits: &str, files: &[(&str, &str)]) -> Copy {
+            let root = std::env::temp_dir().join(format!("mssb_{test}_{}", std::process::id()));
+            let out = Copy(root);
+            out.write("config/GYQE01/game/symbols.txt", symbols);
+            out.write("config/GYQE01/game/splits.txt", splits);
+            for (f, text) in files {
+                out.write(f, text);
+            }
+            out
+        }
+
+        fn write(&self, file: &str, text: &str) {
+            let p = self.0.join(file);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, text).unwrap();
+        }
+
+        /// The first cells the editor shows for a table, or why it is locked.
+        fn read(&self, ix: &SourceIndex, sym: &Symbol) -> std::result::Result<Vec<f64>, String> {
+            let tree = Tree::open(&self.0, 3);
+            let s = spec(ix, sym).unwrap();
+            let n = from_source(&tree, ix, &s, s.decode(&vec![0; s.bytes()]));
+            let number = |v: &Val| match v {
+                Val::Num(v) => *v,
+                Val::Text(_) => panic!("text"),
+            };
+            n.why_not
+                .map_or_else(|| Ok(n.now.iter().map(number).collect()), Err)
+        }
+    }
+
+    impl Drop for Copy {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn symbol(name: &str, addr: u64, ty: &str, dims: &[usize]) -> Symbol {
+        Symbol {
+            module: "game".into(),
+            section: ".data".into(),
+            addr,
+            name: name.into(),
+            file: Some("src/game/ai.c".into()),
+            size: 0x40,
+            ty: (!ty.is_empty()).then(|| ty.into()),
+            dims: dims.to_vec(),
+            ..Default::default()
+        }
+    }
+
+    fn index(structs: cstruct::Structs) -> SourceIndex {
+        SourceIndex {
+            commit: String::new(),
+            symbols: Vec::new(),
+            structs,
+            names: Vec::new(),
+        }
+    }
+
+    const AT: &str = "// type:object size:0x40 scope:global";
+
+    #[test]
+    fn a_table_is_found_by_its_address_whatever_it_is_called() {
+        // this copy has the old name of the table at 0, and uses its new one for another
+        let symbols = format!("dash = .data:0x0; {AT}\ndive = .data:0x40; {AT}\n");
+        let source = "u8 dash[2] = { 1, 2 };\nu8 dive[2] = { 3, 4 };\n";
+        let files = [("src/game/ai.c", source)];
+        let copy = Copy::new("renamed", &symbols, "", &files);
+        let ix = index(Default::default());
+        assert_eq!(
+            copy.read(&ix, &symbol("dive", 0, "u8", &[2])),
+            Ok(vec![1.0, 2.0])
+        );
+        assert_eq!(
+            copy.read(&ix, &symbol("jump", 0x40, "u8", &[2])),
+            Ok(vec![3.0, 4.0])
+        );
+        // nothing is known of this place, and the name is another table's
+        let lost = copy.read(&ix, &symbol("dive", 0x80, "u8", &[2]));
+        assert!(lost.unwrap_err().contains("something else"));
+        // renamed in the source and not in symbols.txt
+        copy.write("src/game/ai.c", "u8 sprint[2] = { 1, 2 }; // moved\n");
+        let gone = copy.read(&ix, &symbol("dive", 0, "u8", &[2])).unwrap_err();
+        assert!(gone.contains("which it calls dash"), "{gone}");
+    }
+
+    #[test]
+    fn a_name_two_files_share_goes_by_the_split() {
+        let symbols = format!("sSize = .data:0x0; {AT}\nsSize = .data:0x40; {AT}\n");
+        let splits = "Sections:\n\t.data type:data align:32\n\n\
+                      game/a.c:\n\t.data       start:0x00000000 end:0x00000040\n\n\
+                      game/b.c:\n\t.data       start:0x00000040 end:0x00000080\n";
+        let files = [
+            ("src/game/a.c", "static u8 sSize[2] = { 1, 2 };\n"),
+            ("src/game/b.c", "static u8 sSize[2] = { 3, 4 };\n"),
+        ];
+        let copy = Copy::new("shared", &symbols, splits, &files);
+        let ix = index(Default::default());
+        let (a, b) = (
+            symbol("sSize", 0, "u8", &[2]),
+            symbol("size", 0x40, "u8", &[2]),
+        );
+        assert_eq!(copy.read(&ix, &a), Ok(vec![1.0, 2.0]));
+        assert_eq!(copy.read(&ix, &b), Ok(vec![3.0, 4.0]));
+        // with the first one gone, the name that is left is the other table's
+        copy.write("src/game/a.c", "// moved\n");
+        assert!(copy.read(&ix, &a).is_err());
+        assert_eq!(copy.read(&ix, &b), Ok(vec![3.0, 4.0]));
+    }
+
+    #[test]
+    fn a_table_whose_rows_changed_isnt_read_as_the_old_ones() {
+        let symbols = format!("rates = .data:0x0; {AT}\n");
+        let copy = Copy::new("rows", &symbols, "", &[]);
+        let ix = index(Default::default());
+        let sym = symbol("rates", 0, "u8", &[3, 2]);
+        for (table, seen) in [
+            // written as a plain list, and with the padding after it
+            ("u8 rates[] = { 1, 2, 3, 4, 5, 6 };", true),
+            ("u8 rates[1][8] = { { 1, 2, 3, 4, 5, 6, 0, 0 } };", true),
+            (
+                "u8 rates[4][2] = { { 1, 2 }, { 3, 4 }, { 5, 6 }, { 7, 8 } };",
+                true,
+            ),
+            ("u8 rates[2][3] = { { 1, 2, 3 }, { 4, 5, 6 } };", false),
+            (
+                "#define N 3\nu8 rates[3][N] = { { 1, 2, 9 }, { 3, 4, 9 } };",
+                false,
+            ),
+            ("u8 rates[2][2] = { { 1, 2 }, { 3, 4 } };", false),
+        ] {
+            copy.write("src/game/ai.c", table);
+            match copy.read(&ix, &sym) {
+                Ok(v) => assert!(
+                    seen && v == [1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
+                    "{table}: {v:?}"
+                ),
+                Err(why) => assert!(!seen && why.contains("another size"), "{table}: {why}"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_struct_is_the_same_one_by_its_layout() {
+        let symbols = format!("reach = .data:0x0; {AT}\n");
+        let copy = Copy::new("layout", &symbols, "", &[]);
+        // the source with this struct for the table
+        let with = |ty: &str| {
+            let text = format!(
+                "typedef struct _Old {{ {ty} }} Old;\nOld reach[1] = {{ {{ 1, 2, 3 }} }};\n"
+            );
+            copy.write("src/game/ai.c", &text);
+        };
+        let mut structs = cstruct::Structs::new();
+        let known = "typedef struct Reach { s16 near; s16 bonus[2]; } Reach;";
+        let mut decls = cstruct::Decls::default();
+        decls.add("a.h", FileDecls::scan(known.as_bytes()).into());
+        let none = HashMap::new();
+        let record = decls.layout("Reach", "a.h", &none, &mut structs);
+        let ix = index(structs);
+        let mut sym = symbol("reach", 0, "", &[1]);
+        sym.record = record;
+
+        let same = Ok(vec![1.0, 2.0, 3.0]);
+        // other names, and an array written as two fields
+        with("s16 front; s16 bonus[2];");
+        assert_eq!(copy.read(&ix, &sym), same);
+        with("s16 front; s16 low; s16 high;");
+        assert_eq!(copy.read(&ix, &sym), same);
+
+        // another type, another size, and the same fields in another order
+        for (ty, why) in [
+            ("s16 near; u16 bonus[2];", "bonus[0] is u16 at 0x2 here"),
+            (
+                "s16 near; s16 bonus[2]; s16 more;",
+                "it takes 0x8 bytes here",
+            ),
+            ("s16 bonus[2]; s16 near;", "bonus[0] is at 0x0 here"),
+        ] {
+            with(ty);
+            let got = copy.read(&ix, &sym).unwrap_err();
+            assert!(got.contains(why), "{got}");
+        }
     }
 
     #[test]
