@@ -22,8 +22,7 @@ place is filled with zeros.
 A table of C structs has a row for each struct and a column for each of its
 fields, such as `pos.x` or `bonus[1]`. `cstruct.rs` works out where the fields
 are from the decomp's declarations. Pointers are left out. A field the source
-sets with a macro or a sum is shown and can't be changed. In a folder that
-declares the struct in another way than the index, the whole table can't be.
+sets with a macro or a sum is shown and can't be changed.
 
 A macro that stands for a whole row, such as
 `UI_DESC(1, UI_DESC_HIDDEN, 20, UI_NO_PARENT, 22, 0)`, is read as that row
@@ -49,6 +48,20 @@ source holds `#if` lines or no plain numbers is shown but not editable. Japanese
 text is written there as byte escapes.
 
 A disc image is view only.
+
+## Forks and older copies
+
+A decomp folder can be older than the editor's index, or be a mod that changed
+things. The editor looks a table up by its address: the folder's own
+`symbols.txt` gives the name it has there, and `splits.txt` the file it belongs
+to (`crates/mssb-core/src/own_names.rs`). When the folder's name is another one,
+**Details** shows both.
+
+A struct can have other names for its fields. It has to hold the same types at
+the same places, and a field whose name both know has to be at the same one. A
+table that fails this is shown with the original values and can't be changed.
+The same goes for a table of another size or number type, and for one that isn't
+where the folder says. The page gives the reason.
 
 ## Releases
 

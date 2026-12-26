@@ -23,8 +23,6 @@ pub struct Struct {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub union: bool,
     pub fields: Vec<Field>,
-    /// The declaration, to tell whether a folder still has the same one.
-    pub text: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -58,6 +56,69 @@ pub struct Leaf {
 pub enum Shape {
     Value { text: bool },
     List(Vec<Shape>),
+}
+
+/// A struct as the values in it, whatever its fields are called.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Flat {
+    pub size: u64,
+    pub leaves: Vec<Leaf>,
+    pub shape: Shape,
+}
+
+impl Flat {
+    pub fn new(structs: &Structs, name: &str) -> Option<Flat> {
+        let (leaves, shape) = leaves(structs, name)?;
+        Some(Flat {
+            size: structs.get(name)?.size,
+            leaves,
+            shape,
+        })
+    }
+
+    /// How `own`, a folder's struct for the same table, is laid out in another way. None when
+    /// both have the same values at the same places.
+    pub fn unlike(&self, own: &Flat) -> Option<String> {
+        if self.size != own.size {
+            let (a, b) = (own.size, self.size);
+            return Some(format!("it takes {a:#x} bytes here and {b:#x} there"));
+        }
+        let what = |l: &Leaf| match l.text {
+            Some(n) => format!("a string of {n}"),
+            None if l.ty == POINTER => "a pointer".to_string(),
+            None => l.ty.clone(),
+        };
+        let same = |a: &Leaf, b: &Leaf| (&a.ty, a.at, a.text) == (&b.ty, b.at, b.text);
+        if let Some((a, b)) = self
+            .leaves
+            .iter()
+            .zip(&own.leaves)
+            .find(|(a, b)| !same(a, b))
+        {
+            return Some(format!(
+                "{} is {} at {:#x} here, and {} is {} at {:#x} there",
+                b.name,
+                what(b),
+                b.at,
+                a.name,
+                what(a),
+                a.at
+            ));
+        }
+        if self.leaves.len() != own.leaves.len() {
+            let (a, b) = (own.leaves.len(), self.leaves.len());
+            return Some(format!("it has {a} values here and {b} there"));
+        }
+        // the same names in another order: the values moved, although the types don't show it
+        let at: HashMap<&str, u64> = self.leaves.iter().map(|l| (&l.name[..], l.at)).collect();
+        let moved = |l: &&Leaf| at.get(&l.name[..]).is_some_and(|&a| a != l.at);
+        let l = own.leaves.iter().find(moved)?;
+        let was = at[&l.name[..]];
+        Some(format!(
+            "{} is at {:#x} here and at {was:#x} there",
+            l.name, l.at
+        ))
+    }
 }
 
 /// More values than this in one struct is a buffer and not a table.
@@ -529,26 +590,6 @@ impl Decls {
         Some((decl, known, from))
     }
 
-    /// The words of the declaration `file` sees for a struct of the index.
-    pub fn text(&self, known: &str, file: &str) -> Option<&str> {
-        let name = known.split('@').next().unwrap_or(known);
-        self.find(name, file).map(|(d, _, _)| d.text.as_str())
-    }
-
-    /// The struct behind a name: `struct Foo` for `typedef struct Foo Foo;`.
-    pub fn behind(&self, name: &str, file: &str) -> Option<String> {
-        let (mut name, mut file) = (name.to_string(), file.to_string());
-        for _ in 0..16 {
-            let (decl, _, from) = self.find(&name, &file)?;
-            match &decl.member.base {
-                Base::Body(_) => return Some(name),
-                Base::Named(n) => (name, file) = (n.clone(), from.to_string()),
-                Base::Pointer => return None,
-            }
-        }
-        None
-    }
-
     /// Lays out the type `name` as `file` sees it, adding it and the structs in it to `out`.
     /// Gives the name it has there. None when it isn't a struct, or can't be laid out.
     pub fn layout(
@@ -618,13 +659,13 @@ impl Decls {
                 Some((ty, dims))
             }
             Base::Body(b) => {
-                self.body(b, &known, &decl.text, &env.inside(from), out)?;
+                self.body(b, &known, &env.inside(from), out)?;
                 Some((known, dims))
             }
         }
     }
 
-    fn body(&self, b: &Body, known: &str, text: &str, env: &Env, out: &mut Structs) -> Option<()> {
+    fn body(&self, b: &Body, known: &str, env: &Env, out: &mut Structs) -> Option<()> {
         let (mut fields, mut size, mut align) = (Vec::new(), 0u64, 1u64);
         for (i, m) in b.members.iter().enumerate() {
             let mut dims = env.sizes(&m.dims)?;
@@ -637,7 +678,7 @@ impl Decls {
                 }
                 Base::Body(inner) => {
                     let own = format!("{known}#{i}");
-                    self.body(inner, &own, "", env, out)?;
+                    self.body(inner, &own, env, out)?;
                     own
                 }
             };
@@ -670,7 +711,6 @@ impl Decls {
                 align,
                 union: b.union,
                 fields,
-                text: text.to_string(),
             },
         );
         Some(())
@@ -732,8 +772,6 @@ mod tests {
         );
         assert_eq!(size, 48);
         assert_eq!(list(&d, "struct Row", "x.c").unwrap().0, 48);
-        assert_eq!(d.behind("Alias", "x.c").as_deref(), Some("struct Tail"));
-        assert_eq!(d.behind("Row", "x.c").as_deref(), Some("Row"));
         let (size, l) = list(&d, "struct Tail", "x.c").unwrap();
         assert_eq!((size, l.last().unwrap().1), (104, 96));
         let number = |n| d.number(n, "x.c", &HashMap::new());
@@ -765,6 +803,5 @@ mod tests {
         // a file's own declaration counts there
         assert_eq!(list(&d, "Two", "mine.c").unwrap().0, 4);
         assert_eq!(list(&d, "Own", "mine.c").unwrap().0, 1);
-        assert!(d.text("Two@mine.c", "mine.c").unwrap().contains("u32 a"));
     }
 }
