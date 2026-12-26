@@ -48,8 +48,8 @@ as WAV, songs as MIDI, movies as MP4.
 ## Change the game's code
 
 A **decomp folder** is a copy of [mssb-dtk](https://github.com/ProjectRio/mssb-dtk), the
-game's C source. Under **Game and settings**, open **Start a code mod** to make one. The
-editor then edits its assets, builds it and starts it, while you change the code. Building
+game's C source. Under **Game and settings**, **Open clone or fork…** opens one you have, and
+**Start a code mod…** makes a new one. The editor then edits its assets, builds it and starts it, while you change the code. Building
 needs [Python](https://www.python.org/) and ninja.
 More: [Decomp folders](docs/decomp-folders.md) and
 [adding files to the game](docs/added-assets.md).

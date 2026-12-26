@@ -203,6 +203,9 @@ impl Game {
         if is_decomp_folder(&p) {
             return Game::open_project(&p, release);
         }
+        if let Some(why) = decomp::too_old(&p) {
+            return Game::new(Some(p), &why);
+        }
         if p.join("files").is_dir() || p.join("sys").is_dir() {
             g.layout = Layout::Dolphin;
             g.files_dir = Some(p.join("files"));
@@ -225,10 +228,17 @@ impl Game {
             g.files_dir = Some(p.clone());
             g.sys_dir = Some(p.clone());
         } else {
-            return Game::new(
-                Some(p),
-                "folder has neither files/+sys/ nor the game's files",
-            );
+            let why = match decomp_folder_near(&p) {
+                Some(d) => format!(
+                    "that isn't the decomp folder itself: choose {}",
+                    d.display()
+                ),
+                None => "that folder is neither an extracted copy of the game (it has no files \
+                         and sys folders) nor a copy of mssb-dtk (it has no configure.py \
+                         with a config/GYQE01 folder)"
+                    .to_string(),
+            };
+            return Game::new(Some(p), &why);
         }
         g.identify();
         // an image beside the folder is only used if it is the same build
@@ -320,6 +330,17 @@ impl Game {
     /// True when it hasn't yet.
     pub fn needs_disc(&self) -> bool {
         self.takes_disc() && !self.ok()
+    }
+
+    /// The disc images already in a decomp folder that needs one: those of its release in
+    /// `orig/<ID>/`.
+    pub fn discs_in_folder(&self) -> Vec<PathBuf> {
+        let Some(root) = self.project_root().filter(|_| self.needs_disc()) else {
+            return Vec::new();
+        };
+        let mut found = images_beside(&root.join("orig").join(self.release.key));
+        found.retain(|p| image_game_id(p).as_deref() == Some(self.release.key));
+        found
     }
 
     /// The root of a decomp folder, else `None`.
@@ -624,6 +645,16 @@ fn path_value(p: Option<&Path>) -> Value {
 pub fn is_decomp_folder(p: &Path) -> bool {
     (p.join("configure.py").is_file() || decomp::has_own_build(p))
         && !decomp::releases(p).is_empty()
+}
+
+/// The decomp folder that `p` is inside, or that is directly in `p`.
+fn decomp_folder_near(p: &Path) -> Option<PathBuf> {
+    if let Some(up) = p.ancestors().skip(1).find(|d| is_decomp_folder(d)) {
+        return Some(up.to_path_buf());
+    }
+    let mut inside = fs::read_dir(p).ok()?.flatten().map(|e| e.path());
+    let one = inside.find(|d| is_decomp_folder(d))?;
+    inside.all(|d| !is_decomp_folder(&d)).then_some(one)
 }
 
 fn is_image_suffix(p: &Path) -> bool {
@@ -1372,6 +1403,30 @@ mod tests {
         assert!(g.ok(), "{}", g.problem);
         let v = g.version.unwrap();
         assert_eq!((v.key.as_str(), v.game_id.as_str()), (GAME_ID, "GYQE77"));
+    }
+
+    #[test]
+    fn a_decomp_folder_without_its_disc_finds_an_image_in_orig() {
+        let dir = temp_dir("disc-in-orig");
+        let root = dir.join("mssb-dtk");
+        for d in ["config/GYQE01", "orig/GYQE01", "src/game"] {
+            fs::create_dir_all(root.join(d)).unwrap();
+        }
+        fs::write(root.join("configure.py"), "").unwrap();
+        fs::write(root.join("config/GYQE01/assets.txt"), "").unwrap();
+        let g = Game::detect(Some(&root), None);
+        assert!(g.needs_disc() && g.discs_in_folder().is_empty());
+        let iso = root.join("orig/GYQE01/game.iso");
+        write_synthetic_iso(&iso);
+        // another game's image isn't offered
+        fs::write(root.join("orig/GYQE01/a.iso"), vec![0u8; 0x2000]).unwrap();
+        assert_eq!(g.discs_in_folder(), [iso]);
+        // the folder above it, and one inside it, name the right one
+        for near in [dir.clone(), root.join("src/game")] {
+            let g = Game::detect(Some(&near), None);
+            let named = root.display().to_string();
+            assert!(g.problem.ends_with(&named), "{}", g.problem);
+        }
     }
 
     /// A small plain GameCube image: a boot header with `GYQE01`, a file system

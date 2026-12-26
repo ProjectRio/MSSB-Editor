@@ -1,12 +1,31 @@
 # Decomp folders
 
 A decomp folder is a copy of [mssb-dtk](https://github.com/ProjectRio/mssb-dtk), the game's C
-source. Mods that change the game's code start here. This page covers starting a mod, building
-and playing it, and the files the editor keeps in the folder.
+source. Mods that change the game's code start here. This page covers opening a copy you have,
+starting a new one, building and playing it, and the files the editor keeps in the folder.
+
+## Open a clone or fork you have
+
+1. Under **Game and settings**, press **Open clone or fork…** and pick the folder that holds
+   `configure.py`. A clone of mssb-dtk, a clone of your fork and an unpacked zip all work.
+2. If the disc isn't extracted into the folder yet, press **Choose your disc image…**. When the
+   right disc image is already in the folder's `orig/<ID>/`, or was open in the editor just
+   before, **Use this disc image** takes it. It has to be an unmodified copy of the American,
+   European or Japanese release, in any image format.
+
+The editor extracts the disc itself, also when `orig/` already has files that Dolphin extracted.
+
+A copy from before mssb-dtk listed the game's files (`config/GYQE01/assets.txt`) can't be opened,
+and a slightly newer one can't be built. The editor says so. To update a clone, run this in its
+folder:
+
+```
+git pull https://github.com/ProjectRio/mssb-dtk main
+```
 
 ## Start a code mod
 
-1. Under **Game and settings**, open **Start a code mod**.
+1. Under **Game and settings**, press **Start a code mod…**.
 2. Enter a new folder under **New folder**, or pick one with **Choose where…**. Enter your disc
    image under **Your disc image**, or pick it with **Choose disc image…**. The disc image has
    to be an unmodified copy of the American, European or Japanese release, in any image format.
@@ -20,9 +39,6 @@ fork's address. The copy is then made from your fork.
 With git installed, the new folder is a clone. A fork's clone gets mssb-dtk as the remote
 `upstream`. Without git, the newest source is downloaded as a zip
 (`crates/mssb-core/src/newmod.rs`).
-
-A copy you already have opens with **Browse for folder…** under **Game and settings**. The
-editor then asks for the disc image.
 
 ## Build and play
 
@@ -53,7 +69,8 @@ A folder with a `build.py` of its own is built with that instead. `python build.
 ## Releases
 
 mssb-dtk builds the European (GYQP01) and Japanese (GYQJ01) releases from the same source.
-Choose one under **Release** in the settings, then its disc image. Or add `--version GYQP01` or
+Choose one under **Release** in the settings (for a folder that is ready, open **More about this
+game** first), then its disc image. Or add `--version GYQP01` or
 `--version GYQJ01` to the two commands. One folder can hold all three. Each has its own files:
 
 | | American | European or Japanese (`<ID>` is `GYQP01` or `GYQJ01`) |

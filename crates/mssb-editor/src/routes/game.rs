@@ -33,6 +33,14 @@ pub fn game_state(ctx: &Ctx) -> Value {
         let all: Vec<Value> = decomp::releases(root).iter().map(one).collect();
         out.insert("release".into(), json!(g.release.key));
         out.insert("releases".into(), json!(all));
+        let discs = g.discs_in_folder();
+        let discs: Vec<String> = discs.iter().map(|p| p.display().to_string()).collect();
+        out.insert("discs_found".into(), json!(discs));
+        out.insert("origin".into(), json!(decomp::origin(root)));
+        out.insert(
+            "build_problem".into(),
+            json!(decomp::too_old_to_build(root)),
+        );
     }
     out.insert(
         "error".into(),

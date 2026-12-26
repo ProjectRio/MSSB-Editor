@@ -37,6 +37,7 @@ export interface GameInfo {
   setting: string | null; layout: string; iso: string | null; files_dir: string | null; sys_dir: string | null; dol: string | null;
   archive: string | null; archive_source: string | null; writable: boolean; project?: boolean; takes_disc?: boolean;
   release?: string; releases?: Release[];   // what a decomp folder is open as, and what it can be
+  origin?: string | null; discs_found?: string[]; build_problem?: string | null   // a decomp folder's GitHub repository, disc images in it, and why Build can't work
   ok: boolean; problem: string; entries: number;
   error?: string | null; default_dump?: string | null; edit_ready?: boolean;
   version: string | null; version_name: string | null; region: string | null; demo: boolean;

@@ -80,7 +80,7 @@
 {#if app.update?.status?.available && !app.updateDismissed}
   <div class="banner">
     <span>Version {app.update.status.latest} is available.</span>
-    <a href={to('settings')}>See the update</a>
+    <a href={to('settings', '', 'updates')}>See the update</a>
     <button class="link" onclick={() => (app.updateDismissed = true)}>Not now</button>
   </div>
 {/if}
@@ -94,7 +94,7 @@
     <span class="grow"></span>
     <a class="game" href={to('settings')} class:on={section === 'settings'} title={app.game?.setting ?? ''}>
       <span>Game and settings</span>
-      <span class="dim small">{#if app.loading}Opening…{:else if ok}{source}{app.game?.version ? ' · ' + app.game.version : ''}{app.canEdit ? '' : app.game?.writable ? ' · music only' : ' · view only'}{:else}No game open{/if}</span>
+      <span class="dim small">{#if app.loading}Opening…{:else if ok}{source}{app.game?.version ? ' · ' + app.game.version : ''}{app.canEdit ? '' : app.game?.writable ? ' · music only' : ' · view only'}{:else}{app.game?.takes_disc ? 'Decomp folder · needs your disc image' : 'No game open'}{/if}</span>
     </a>
   </nav>
   <main>

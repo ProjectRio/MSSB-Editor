@@ -1,11 +1,15 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import { onMount, tick } from 'svelte'
   import { app } from './state.svelte'
   import StartMod from './StartMod.svelte'
-  import { to } from './router.svelte'
+  import { router, setTab, to } from './router.svelte'
   import StopJob from './StopJob.svelte'
   import { mayGo, OPEN_GAME, EXTRACT, SWITCH_RELEASE } from './unsaved.svelte'
   import { api, native, onDropPaths, kb, pollJob, type EmulatorState, type FsListing, type Job } from './api'
+
+  // the page's parts, kept in the address (#/settings?updates)
+  const TABS = [['game', 'Game'], ['emulator', 'Emulator'], ['updates', 'Updates']] as const
+  const tab = $derived(TABS.find(t => t[0] === router.tab)?.[0] ?? 'game')
 
   // updates
   let updBusy = $state(false)
@@ -35,6 +39,7 @@
   let msg = $state('')
   let busy = $state(false)
   let over = $state(false)
+  let byPath = $state(false)   // the part with the path and the folders is open
   let fs = $state<FsListing | null>(null)
   let dump = $state<Job | null>(null)
   let indexJob = $state<Job | null>(null)
@@ -50,14 +55,34 @@
     } catch (e: any) { msg = e.message; indexJob = null }
   }
 
+  // a disc image that was open before, offered to a decomp folder that needs one
+  let lastDisc = $state<{ path: string; version: string | null } | null>(null)
+  let top = $state<HTMLElement>()
+  let note = $state<HTMLElement>()
   async function use(p: string) {
+    p = p.trim().replace(/^"|"$/g, '')
     if (!p || !(await mayGo(OPEN_GAME))) return
-    busy = true; msg = 'checking…'
+    busy = true; msg = ''
     try {
+      const old = g
       await api.setGame(p)
-      msg = ''
+      if (old?.ok && old.layout === 'iso' && old.setting) lastDisc = { path: old.setting, version: old.version }
+      forget()
       await app.refresh()
-    } catch (e: any) { msg = e.message } finally { busy = false }
+      await tick()
+      top?.scrollIntoView()
+    } catch (e: any) {
+      msg = e.message
+      await tick()
+      note?.scrollIntoView({ block: 'nearest' })
+    } finally { busy = false }
+  }
+  /** Clears what finished jobs said about the game that was open before. */
+  function forget() {
+    if (dump?.state !== 'running') dump = null
+    if (indexJob?.state !== 'running') indexJob = null
+    if (discJob?.state !== 'running') discJob = null
+    discMsg = ''; relMsg = ''; discPath = ''
   }
   async function browse(p: string) {
     try { fs = await api.fs(p) } catch (e: any) { msg = e.message }
@@ -65,12 +90,17 @@
   function join(dir: string, name: string) { return !dir ? name : (dir.endsWith('\\') || dir.endsWith('/') ? dir + name : dir + '/' + name) }
   async function pick(kind: 'iso' | 'folder') {
     const n = native()
-    if (!n) { msg = 'File dialogs are not available here. Use the explorer below or type the path.'; return }
+    if (!n) { msg = 'File dialogs are not available here. Type the path, or look through the folders below.'; byPath = true; return }
     const p = kind === 'iso' ? await n.pick_iso() : await n.pick_folder()
     if (p) use(p)
   }
   function drop(e: DragEvent) { e.preventDefault(); over = false }
-  onMount(() => onDropPaths(ps => { if (ps.length) use(ps[0]) }, on => (over = on)))
+  // what a drop does depends on the part that is open, and on what the game still needs
+  onMount(() => onDropPaths(ps => {
+    if (!ps.length) return
+    if (tab === 'emulator') setEmu(ps[0])
+    else if (tab === 'game') { if (needsDisc && IMAGE.test(ps[0])) extractDisc(ps[0]); else use(ps[0]) }
+  }, on => (over = on)))
   async function extract(only: string) {
     if (!(await mayGo(EXTRACT))) return
     try {
@@ -80,6 +110,9 @@
     } catch (e: any) { msg = e.message }
   }
   // the disc a copy of mssb-dtk takes its files from
+  const IMAGE = /\.(iso|gcm|ciso|rvz|wia|gcz|wbfs)$/i
+  const needsDisc = $derived(!!g?.takes_disc && !g.ok)
+  const discs = $derived(g?.discs_found?.length ? g.discs_found : lastDisc && lastDisc.version === g?.release ? [lastDisc.path] : [])
   let discPath = $state('')
   let discMsg = $state('')
   let discJob = $state<Job | null>(null)
@@ -104,7 +137,7 @@
     path = folder
     // this page stays while the game opens only when it is the settings page
     location.hash = to('settings')
-    discJob = null; discMsg = ''
+    forget()
     const now = await api.setGame(folder)
     if (rel && rel !== now.release) await api.setRelease(rel)
     await app.refresh()
@@ -143,190 +176,218 @@
   })
 </script>
 
-{#snippet opener()}
-  <div class="drop" class:over ondragover={e => { e.preventDefault(); over = true }} ondragleave={() => (over = false)} ondrop={drop} role="region" aria-label="drop zone">
-    <div style="font-size:26px">📀</div>
-    {noGame ? 'Drop your game here' : 'Drop your ISO or game folder here'}
-    {#if !noGame}<div class="dim" style="font-size:12px;margin-top:4px">or use the buttons below</div>{/if}
-  </div>
+<!-- a message, with what is between backticks as code -->
+{#snippet said(text: string)}{#each text.split('`') as part, i}{#if i % 2}<code>{part}</code>{:else}{part}{/if}{/each}{/snippet}
 
-  {#if !noGame}
-    <div class="row" style="margin:12px 0">
-      <button onclick={() => pick('iso')}>Browse for ISO…</button>
-      <button onclick={() => pick('folder')}>Browse for folder…</button>
+{#snippet copying(what: string)}
+  {#if dump}
+    <div class="row gap">
+      {#if dump.state === 'running'}<span class="bar"><i style="width:{Math.round(dump.progress * 100)}%"></i></span> {Math.round(dump.progress * 100)}% <StopJob job={dump} />
+      {:else if dump.state === 'stopped'}<span class="dim">Stopped. The files copied so far are kept, and starting again goes on from there.</span>
+      {:else if dump.state === 'error'}<span class="warn">{dump.error}</span>
+      {:else}<span class="ok">{what}</span>{/if}
     </div>
-  {/if}
-  <div class="row" style="margin:12px 0">
-    <input type="text" bind:value={path} placeholder="…or paste a path" style="min-width:360px;flex:1" onkeydown={e => e.key === 'Enter' && use(path)} aria-label="path to the game">
-    <button class="primary" disabled={busy} onclick={() => use(path)}>Use</button>
-    {#if msg}<span class="warn">{msg}</span>{/if}
-  </div>
-
-  <details class="explorer-wrap">
-    <summary>Look through folders here</summary>
-    <div class="explorer card">
-      <div class="row">
-        <button onclick={() => browse(fs?.parent ?? '')} title="up">↑</button>
-        <input type="text" value={fs?.path ?? ''} style="flex:1" onkeydown={e => e.key === 'Enter' && browse((e.target as HTMLInputElement).value)}>
-        <button onclick={() => fs && use(fs.path)}>{fs?.layout ? `Use this folder (${fs.layout})` : 'Use this folder'}</button>
-      </div>
-      <ul>
-        {#each fs?.dirs ?? [] as d}
-          <li tabindex="0" onclick={() => browse(join(fs!.path, d))} onkeydown={e => e.key === 'Enter' && browse(join(fs!.path, d))}><span>📁 {d}</span></li>
-        {/each}
-        {#each fs?.files ?? [] as f}
-          <li class="iso" tabindex="0" onclick={() => use(join(fs!.path, f.name))} onkeydown={e => e.key === 'Enter' && use(join(fs!.path, f.name))}><span>💿 {f.name}</span><span class="dim">{kb(f.size)} · click to use</span></li>
-        {/each}
-      </ul>
-    </div>
-  </details>
-{/snippet}
-
-{#snippet indexing()}
-  {#if indexJob}
-    {#if indexJob.state === 'running'}<span class="dim">{indexJob.note || 'working…'}</span> <StopJob job={indexJob} />
-    {:else if indexJob.state === 'stopped'}<span class="dim">Stopped. No index was saved.</span>
-    {:else if indexJob.state === 'error'}<span class="warn">{indexJob.error}</span>
-    {:else}<span class="ok">Done — {indexJob.result?.entries} assets.</span>{/if}
   {/if}
 {/snippet}
 
-<div class="page">
-{#if noGame}
-  <h1>Open your game</h1>
-  <p class="dim">The editor works with your own copy of Mario Superstar Baseball.</p>
-  <div class="cards">
-    <div class="card choice">
-      <h2>A disc image</h2>
-      <p class="dim">Look at everything, and save models, textures and sounds. To change things, the editor copies the game into a folder first.</p>
-      <button class="primary" onclick={() => pick('iso')}>Choose disc image…</button>
-    </div>
-    <div class="card choice">
-      <h2>An extracted game folder</h2>
-      <p class="dim">Change textures, sounds, text, music and values, and play the result.</p>
-      <button onclick={() => pick('folder')}>Choose folder…</button>
-    </div>
-    <div class="card choice">
-      <h2>A decomp folder</h2>
-      <p class="dim">Your copy of <a href="https://github.com/ProjectRio/mssb-dtk" target="_blank">mssb-dtk</a>. Change the game's code too, and build an ISO.</p>
-      <div class="row">
-        <button onclick={() => pick('folder')}>Choose folder…</button>
-        <button onclick={() => (starting = true)}>Start a new one…</button>
-      </div>
-    </div>
+{#snippet indexing(label: string, first: boolean)}
+  <div class="row gap">
+    <button class:primary={first} disabled={indexJob?.state === 'running'} onclick={buildIndex}>{label}</button>
+    {#if indexJob?.state === 'running'}<span class="dim">{indexJob.note || 'working…'}</span> <StopJob job={indexJob} />
+    {:else if indexJob?.state === 'stopped'}<span class="dim">Stopped. No index was saved.</span>
+    {:else if indexJob?.state === 'error'}<span class="warn">{indexJob.error}</span>
+    {:else if indexJob}<span class="ok">Done. {indexJob.result?.entries} assets.</span>{/if}
   </div>
-  <StartMod bind:open={starting} {started} />
-  {@render opener()}
-{:else}
-  <h1>Game and settings</h1>
-  <p class="dim">MSSB Editor works with your own copy of Mario Superstar Baseball — the American (GYQE01), European (GYQP01)
-    or Japanese (GYQJ01) disc, or either kiosk demo. Give it the <b>disc image</b> (.iso / .gcm), an <b>extracted game folder</b>, or a
-    <b>decomp folder</b>: your copy of <a href="https://github.com/ProjectRio/mssb-dtk" target="_blank">mssb-dtk</a>, to change the game's code as well.</p>
+{/snippet}
 
-  <div class="card current">
-    {#if g?.ok}
-      <div><b>{g.version_name ?? 'Mario Superstar Baseball'}</b></div>
-      <div class="dim">{g.setting}</div>
-      <div class="dim">{g.project ? 'Decomp folder' : g.layout === 'iso' ? 'Disc image' : 'Extracted folder'} · {g.entries} assets found</div>
-      {#if g.indexed}
-        <div style="margin:12px 0"><a class="btn" href={to('home')}>Browse the game</a></div>
-      {/if}
+{#snippet releases()}
+  {#if g?.project && (g.releases?.length ?? 0) > 1}
+    <div class="part">
+      <div class="row">
+        <span>Release</span>
+        {#each g.releases ?? [] as r}
+          <button class:on={r.key === g.release} class="chip" aria-pressed={r.key === g.release} disabled={relBusy || discJob?.state === 'running'} onclick={() => r.key !== g.release && setRelease(r.key)}>{r.word} ({r.key}){r.extracted ? '' : ' · needs its disc'}</button>
+        {/each}
+      </div>
+      <p class="dim small">Each release has its own files and its own ISO. They share the C source, so a change there can reach the others.</p>
+      {#if relMsg}<p class="warn">{relMsg}</p>{/if}
+    </div>
+  {/if}
+{/snippet}
+
+{#snippet extracting()}
+  {#if discJob?.state === 'running'}<div class="row gap dim">{discJob.note || 'working…'} <StopJob job={discJob} /></div>
+  {:else if discJob?.state === 'stopped'}<p class="dim">Stopped. Extract again to finish it.</p>
+  {:else if discJob?.state === 'error'}<p class="warn">{@render said(discJob.error ?? 'failed')}</p>
+  {:else if discJob}<p class="ok">Extracted.</p>{/if}
+  {#if discMsg}<p class="warn">{discMsg}</p>{/if}
+{/snippet}
+
+{#snippet discPathRow()}
+  <div class="row gap">
+    <input type="text" bind:value={discPath} placeholder="Path of the disc image" aria-label="path of the disc image" onkeydown={e => e.key === 'Enter' && extractDisc(discPath)}>
+    <button disabled={discJob?.state === 'running' || !discPath} onclick={() => extractDisc(discPath)}>Extract</button>
+  </div>
+{/snippet}
+
+<!-- the game that is open: what it is, its state, and the next step -->
+{#snippet current()}
+  {#if g}
+  <section class="card" aria-label="The open game">
+    <div class="row">
+      <h2>{g.ok ? g.version_name ?? 'Mario Superstar Baseball' : g.project ? 'Decomp folder' : 'This game can\'t be opened'}</h2>
+      {#if g.ok && !g.indexed}<span class="pill">Needs an index</span>
+      {:else if g.edit_ready}<span class="pill rw">Ready to edit</span>
+      {:else if g.ok}<span class="pill">{g.writable ? 'Music only' : 'View only'}</span>
+      {:else if needsDisc}<span class="pill">Needs your disc image</span>
+      {:else}<span class="pill bad">Problem</span>{/if}
+    </div>
+    <p class="dim path">{g.setting}</p>
+    {#if g.project}
+      <p class="dim">A copy of mssb-dtk{g.origin ? `, cloned from ${g.origin} on GitHub` : ''}.</p>
+    {:else if g.ok}
+      <p class="dim">{g.layout === 'iso' ? 'Disc image' : 'Extracted game folder'}{g.version && g.version !== 'GYQE01' ? '. Fewer files have names here than on the American disc.' : ''}</p>
+    {/if}
+
+    {#if needsDisc}
+      <p>{release?.extracted ? 'Some of the game\'s files are missing from this folder. Extract your disc image again.' : 'This folder has the game\'s code. The rest of the game comes from your disc image.'}
+        It has to be an unmodified copy of the {release?.word ?? 'American'} release.</p>
+      {#each discs as d, i}
+        <div class="row gap">
+          <button class:primary={i === 0} disabled={discJob?.state === 'running'} onclick={() => extractDisc(d)}>Use this disc image</button>
+          <span class="dim path">{d}<br><span class="small">{g.discs_found?.includes(d) ? 'Found in this folder' : 'You had it open before'}</span></span>
+        </div>
+      {/each}
+      <div class="row gap">
+        <button class:primary={!discs.length} disabled={discJob?.state === 'running'} onclick={pickDisc}>Choose {discs.length ? 'another' : 'your'} disc image…</button>
+        <span class="dim small">Takes about 500 MB in the folder. git ignores it. You can also drop the image on this window.</span>
+      </div>
+      {@render extracting()}
+      <details><summary>Type its path</summary>{@render discPathRow()}</details>
+      {@render releases()}
+    {:else if !g.ok}
+      <p class="warn">{@render said(g.problem || g.error || 'No game selected yet.')}</p>
+    {:else}
       {#if !g.indexed}
-        <div class="warn" style="margin-top:8px">
-          This version has no asset index yet. Building one reads the whole of ZZZZ.dat once
-          (several minutes); after that it is remembered.
-        </div>
-        <div class="row" style="margin-top:8px">
-          <button class="primary" disabled={indexJob?.state === 'running'} onclick={buildIndex}>Build the asset index</button>
-          {@render indexing()}
-        </div>
+        <p>The editor doesn't know this version yet. It has to read the whole game once, which takes several minutes.</p>
+        {@render indexing('Build the asset index', true)}
       {:else if g.index_stale}
-        <div class="warn" style="margin-top:8px">
-          The index does not match this copy of the game — it was built from a bigger ZZZZ.dat, or from a
-          different version. Rebuild it to be sure of what is where.
-        </div>
-        <div class="row" style="margin-top:8px">
-          <button disabled={indexJob?.state === 'running'} onclick={buildIndex}>Rebuild</button>
-          {@render indexing()}
-        </div>
-      {:else if g.version && g.version !== 'GYQE01' && !g.project}
-        <div class="dim">Fewer files have names here than on the American disc.</div>
+        <p class="warn">The asset index doesn't match this copy of the game, so files can be listed in the wrong place. Rebuild it.</p>
+        {@render indexing('Rebuild the asset index', true)}
       {/if}
-      {#if g.project}
-        <div class="ok">Ready to edit. Replaced files are saved in {g.files_dir}.
-          Build (top right) compiles the code and puts everything in an ISO.</div>
-        <div class="dim">Changes to the game's code (character clones, tables) are made in the decomp folder's C source.</div>
+      {#if g.build_problem}<p class="warn">You can edit, but Build won't work: {@render said(g.build_problem)}</p>{/if}
+
+      {#if g.edit_ready}
+        <p>{g.project ? `Edit files here and code in src/${g.build_problem ? '' : ', then press Build at the top right to make an ISO'}.` : g.iso ? 'Your changes go to the extracted folder. The disc image stays as it is.' : 'Your changes go to this folder.'}</p>
       {:else if g.writable}
-        <div class="ok">{g.edit_ready ? 'Ready to edit.' : 'Music can be changed.'} Changes go to {g.files_dir}{g.iso ? ', not to your disc image' : ''}.</div>
-        {#if !g.edit_ready && g.iso}
-          <div class="row" style="margin-top:8px"><span class="dim">To change everything else too, the editor copies the game's other files (450 MB):</span>
-            <button onclick={() => extract('ZZZZ.dat,aaaa.dat')}>Prepare for editing</button></div>
-          {#if dump}
-            <div class="row" style="margin-top:8px">
-              {#if dump.state === 'running'}<span class="bar"><i style="width:{Math.round(dump.progress * 100)}%"></i></span> {Math.round(dump.progress * 100)}% <StopJob job={dump} />
-              {:else if dump.state === 'stopped'}<span class="dim">Stopped. The files copied so far are kept, and starting again goes on from there.</span>
-              {:else if dump.state === 'error'}<span class="warn">{dump.error}</span>
-              {:else}<span class="ok">Done.</span>{/if}
-            </div>
-          {/if}
+        <p>You can change the music. To change everything else too, the editor copies the game's other files into the folder.</p>
+        {#if g.iso}
+          <div class="row gap"><button class="primary" disabled={dump?.state === 'running'} onclick={() => extract('ZZZZ.dat,aaaa.dat')}>Prepare for editing (450 MB)</button></div>
         {/if}
       {:else}
-        <div class="warn">View only. To change the game, copy it out of the disc image into a folder. The image stays as it is.</div>
-        <div class="row" style="margin-top:8px">
-          <button class="primary" onclick={() => extract('')}>Extract the whole game (600 MB)</button>
-          <button onclick={() => extract('snd/')}>Only the music (180 MB)</button>
-          <span class="dim">→ {g.default_dump}</span>
+        <p>To change the game, copy it out of the disc image into a folder. The image stays as it is.</p>
+        <div class="row gap">
+          <button class="primary" disabled={dump?.state === 'running'} onclick={() => extract('')}>Extract the whole game (600 MB)</button>
+          <button disabled={dump?.state === 'running'} onclick={() => extract('snd/')}>Only the music (180 MB)</button>
         </div>
-        {#if dump}
-          <div class="row" style="margin-top:8px">
-            {#if dump.state === 'running'}<span class="bar"><i style="width:{Math.round(dump.progress * 100)}%"></i></span> {Math.round(dump.progress * 100)}% <StopJob job={dump} />
-              {:else if dump.state === 'stopped'}<span class="dim">Stopped. The files copied so far are kept, and starting again goes on from there.</span>
-            {:else if dump.state === 'error'}<span class="warn">{dump.error}</span>
-            {:else}<span class="ok">Done. Editing is now enabled.</span>{/if}
+        <p class="dim small path">It goes to {g.default_dump}</p>
+      {/if}
+      {@render copying('Done.')}
+      {#if g.indexed}<div class="row gap"><a class="btn" href={to('home')}>Browse the game</a></div>{/if}
+
+      <details>
+        <summary>More about this game</summary>
+        <p class="dim">{g.entries} files found.{#if g.writable && g.files_dir}{' '}Changed files are saved in <span class="path">{g.files_dir}</span>.{/if}</p>
+        {#if g.project}<p class="dim">Game values are saved in the folder's C source. To clone a character, change the source yourself.</p>{/if}
+        {@render releases()}
+        {#if g.takes_disc}
+          <div class="part">
+            <p class="dim">Extract the disc again if the image moved or the folder was updated. Your edits are kept.</p>
+            <div class="row gap"><button disabled={discJob?.state === 'running'} onclick={pickDisc}>Choose disc image…</button></div>
+            {@render discPathRow()}
           </div>
         {/if}
-      {/if}
-    {:else}
-      <div class="warn">{g?.problem || g?.error || 'No game selected yet.'}</div>
+      </details>
+      {@render extracting()}
     {/if}
-    {#if g?.project && (g.releases?.length ?? 0) > 1}
-      <div class="disc">
+  </section>
+  {/if}
+{/snippet}
+
+{#snippet choices()}
+  <section aria-label="Open a game">
+    <h2>{noGame ? 'Open your game' : 'Open another game'}</h2>
+    {#if noGame}<p class="dim">The editor works with your own copy of Mario Superstar Baseball: the American, European or Japanese disc, or a kiosk demo.</p>{/if}
+    <div class="cards">
+      <div class="card choice">
+        <h3>Disc image</h3>
+        <p class="dim">An .iso, .rvz or similar file. Look at everything, and save models, textures and sounds.</p>
+        <button class:primary={noGame} disabled={busy} onclick={() => pick('iso')}>Choose disc image…</button>
+      </div>
+      <div class="card choice">
+        <h3>Extracted game folder</h3>
+        <p class="dim">The game's files, copied out of a disc image. Change them and play the result.</p>
+        <button disabled={busy} onclick={() => pick('folder')}>Choose game folder…</button>
+      </div>
+      <div class="card choice">
+        <h3>mssb-dtk folder you have</h3>
+        <p class="dim">Your clone or fork of <a href="https://github.com/ProjectRio/mssb-dtk" target="_blank">mssb-dtk</a>, the game's C source. Also change the code, and build an ISO.</p>
+        <button disabled={busy} onclick={() => pick('folder')}>Open clone or fork…</button>
+      </div>
+      <div class="card choice">
+        <h3>New mssb-dtk folder</h3>
+        <p class="dim">No clone yet? The editor downloads mssb-dtk, or your fork of it, into a new folder.</p>
+        <button aria-expanded={starting} onclick={() => (starting = true)}>Start a code mod…</button>
+      </div>
+    </div>
+    {#if busy}<p class="dim">Opening…</p>{/if}
+    {#if msg}<p class="warn say" role="alert" bind:this={note}>{@render said(msg)}</p>{/if}
+    <StartMod bind:open={starting} {started} />
+
+    <div class="drop" class:over ondragover={e => { e.preventDefault(); over = true }} ondragleave={() => (over = false)} ondrop={drop} role="region" aria-label="drop zone">
+      You can also drop a {needsDisc ? '' : 'disc image or '}folder on this window.
+    </div>
+    <details bind:open={byPath}>
+      <summary>Type a path or look through folders</summary>
+      <div class="row gap">
+        <input type="text" bind:value={path} placeholder="Path of a disc image or folder" onkeydown={e => e.key === 'Enter' && use(path)} aria-label="path to the game">
+        <button disabled={busy} onclick={() => use(path)}>Open</button>
+      </div>
+      <div class="explorer card">
         <div class="row">
-          <span>Release</span>
-          {#each g.releases ?? [] as r}
-            <button class:primary={r.key === g.release} aria-pressed={r.key === g.release} disabled={relBusy || discJob?.state === 'running'} onclick={() => r.key !== g.release && setRelease(r.key)}>{r.word} ({r.key}){r.extracted ? '' : ' · needs its disc'}</button>
+          <button onclick={() => browse(fs?.parent ?? '')} title="up" aria-label="Up one folder">↑</button>
+          <input type="text" value={fs?.path ?? ''} aria-label="folder shown" onkeydown={e => e.key === 'Enter' && browse((e.target as HTMLInputElement).value)}>
+          <button onclick={() => fs && use(fs.path)}>Open this folder</button>
+        </div>
+        <ul>
+          {#each fs?.dirs ?? [] as d}
+            <li tabindex="0" onclick={() => browse(join(fs!.path, d))} onkeydown={e => e.key === 'Enter' && browse(join(fs!.path, d))}><span>📁 {d}</span></li>
           {/each}
-        </div>
-        <div class="dim" style="margin-top:6px">Each release has its own files and its own ISO. They share the C source, so a change there can reach the others.</div>
-        {#if relMsg}<div class="warn">{relMsg}</div>{/if}
+          {#each fs?.files ?? [] as f}
+            <li class="iso" tabindex="0" onclick={() => use(join(fs!.path, f.name))} onkeydown={e => e.key === 'Enter' && use(join(fs!.path, f.name))}><span>💿 {f.name}</span><span class="dim">{kb(f.size)} · click to open</span></li>
+          {/each}
+        </ul>
       </div>
-    {/if}
-    {#if g?.takes_disc}
-      <div class="disc">
-        <div class="dim">{g.ok ? 'Extract the disc again, if the image moved or the folder was updated. Your edits are kept.' : `It has to be an unmodified copy of the ${release?.word ?? 'American'} release. This takes about 500 MB in the folder, and git ignores it.`}</div>
-        <div class="row" style="margin-top:8px">
-          <button class:primary={!g.ok} disabled={discJob?.state === 'running'} onclick={pickDisc}>Choose disc image…</button>
-          <input type="text" bind:value={discPath} placeholder="…or paste its path" style="flex:1" onkeydown={e => e.key === 'Enter' && extractDisc(discPath)}>
-          <button disabled={discJob?.state === 'running' || !discPath} onclick={() => extractDisc(discPath)}>Extract</button>
-        </div>
-        {#if discJob?.state === 'running'}<div class="row dim">{discJob.note || 'working…'} <StopJob job={discJob} /></div>
-        {:else if discJob?.state === 'stopped'}<div class="dim">Stopped. Extract again to finish it.</div>
-        {:else if discJob?.state === 'error'}<div class="warn">{discJob.error}</div>
-        {:else if discJob}<div class="ok">Extracted.</div>{/if}
-        {#if discMsg}<div class="warn">{discMsg}</div>{/if}
-      </div>
-    {/if}
+    </details>
+  </section>
+{/snippet}
+
+<div class="page" bind:this={top}>
+  <h1>Game and settings</h1>
+  <div class="tabs">
+    {#each TABS as [id, name]}
+      <button class:on={tab === id} aria-pressed={tab === id} onclick={() => setTab(id === 'game' ? '' : id)}>{name}{id === 'updates' && status?.available ? ' · new version' : ''}</button>
+    {/each}
   </div>
 
-  <details class="open-another">
-    <summary><h2>Open another game</h2></summary>
-    {@render opener()}
-  </details>
-  <StartMod bind:open={starting} {started} />
-{/if}
-
-  <div class="card" style="margin-top:16px">
-    <h2 style="margin:0 0 6px">Dolphin or Rio</h2>
+  <!-- hidden, not removed: a mod that is being started goes on while another part is open -->
+  <div class="game" hidden={tab !== 'game'}>
+    {#if !noGame}{@render current()}{/if}
+    {@render choices()}
+  </div>
+  {#if tab === 'emulator'}
+  <div class="card">
+    <h2 style="margin:0 0 6px">Emulator</h2>
     <p class="dim" style="margin:0 0 8px">Play (top right) starts the game in this emulator: {g?.project ? "the decomp folder's built ISO" : g?.layout === 'iso' ? (g.writable ? 'the disc image, or its extracted folder once you changed something there' : 'the disc image') : 'the extracted folder, through sys/main.dol'}.</p>
     {#if emu?.exists}
       <div class="ok">{emu.configured ? 'Using' : 'Found'} {emu.path}</div>
@@ -342,7 +403,8 @@
     {#if emuMsg}<div class="warn" style="margin-top:6px">{emuMsg}</div>{/if}
   </div>
 
-  <div class="card" style="margin-top:16px">
+  {:else if tab === 'updates'}
+  <div class="card">
     <h2 style="margin:0 0 6px">Updates</h2>
     <div class="row">
       <span>Version <b>{app.update?.version ?? '…'}</b></span>
@@ -374,23 +436,32 @@
     {/if}
     {#if updMsg}<p class="dim" style="margin:8px 0 0">{updMsg}</p>{/if}
   </div>
+  {/if}
 </div>
 
 <style>
-  .current { margin: 14px 0; }
-  .disc { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
-  .explorer { padding: 8px; }
+  .page { max-width: 1160px; }
+  h2 { margin: 0; }
+  section p { margin: 8px 0 0; }
+  section + section { margin-top: 24px; }
+  .gap { margin-top: 10px; }
+  .path { overflow-wrap: anywhere; }
+  .row > .path { flex: 1; min-width: 200px; }
+  .row > input { flex: 1; min-width: 200px; }
+  .part { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+  .say { max-width: 760px; }
+  .warn::first-letter { text-transform: uppercase; }
+  details { margin-top: 12px; }
+  summary { cursor: pointer; color: var(--dim); }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin: 12px 0; }
+  .choice { display: flex; flex-direction: column; }
+  .choice h3 { color: var(--fg); font-size: 15px; text-transform: none; letter-spacing: 0; }
+  .choice p { margin: 0 0 12px; flex: 1; }
+  .choice button { align-self: flex-start; }
+  .drop { padding: 12px; margin-top: 12px; }
+  .explorer { padding: 8px; margin-top: 10px; }
   .explorer ul { list-style: none; margin: 6px 0 0; padding: 0; max-height: 300px; overflow: auto; }
   .explorer li { padding: 4px 8px; cursor: pointer; display: flex; justify-content: space-between; border-radius: 4px; }
   .explorer li:hover { background: var(--panel2); }
   .explorer li.iso { color: var(--acc2); }
-  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin: 14px 0; }
-  .choice { display: flex; flex-direction: column; }
-  .choice h2 { margin: 0 0 6px; font-size: 15px; }
-  .choice p { margin: 0 0 12px; flex: 1; }
-  .choice button { align-self: flex-start; }
-  .explorer-wrap { margin-top: 12px; }
-  .explorer-wrap > summary, .open-another > summary { cursor: pointer; color: var(--dim); margin: 4px 0 8px; }
-  .open-another { margin: 12px 0 0; }
-  .open-another > summary h2 { display: inline; margin: 0; font-size: 15px; }
 </style>

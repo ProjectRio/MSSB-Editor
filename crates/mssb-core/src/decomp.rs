@@ -96,6 +96,49 @@ pub fn assets_dir(r: &Release) -> String {
     }
 }
 
+/// How to take in the newest mssb-dtk, for a message about an old copy.
+const UPDATE: &str =
+    "To update it, run `git pull https://github.com/ProjectRio/mssb-dtk main` in the \
+     folder. If you downloaded it as a zip, download it again.";
+
+/// Why the editor can't open the copy of mssb-dtk at `root`: it is older than the list of
+/// the game's files. `None` for a decomp folder and for anything that isn't mssb-dtk.
+pub fn too_old(root: &Path) -> Option<String> {
+    let config = root.join("config");
+    let ours = root.join("configure.py").is_file()
+        && RELEASES.iter().any(|r| config.join(r.key).is_dir())
+        && releases(root).is_empty();
+    ours.then(|| {
+        format!("this copy of mssb-dtk is too old for the editor: it has no list of the game's files (config/{}/assets.txt). {UPDATE}", RELEASES[0].key)
+    })
+}
+
+/// Why Build can't work in the decomp folder at `root`, which can be opened: its mssb-dtk is
+/// older than the build the editor runs.
+pub fn too_old_to_build(root: &Path) -> Option<String> {
+    let configure = fs::read_to_string(root.join("configure.py")).unwrap_or_default();
+    let old = !has_own_build(root) && !configure.contains(BUILD_FLAG);
+    old.then(|| format!("this copy of mssb-dtk is too old to build a mod. {UPDATE}"))
+}
+
+/// What configure.py has when it can write a build file of the editor's own.
+const BUILD_FLAG: &str = "--build-file";
+
+/// The GitHub repository a clone came from, as `owner/name`: its remote `origin`.
+pub fn origin(root: &Path) -> Option<String> {
+    let text = fs::read_to_string(root.join(".git").join("config")).ok()?;
+    let mut lines = text.lines().map(str::trim);
+    lines.find(|l| *l == "[remote \"origin\"]")?;
+    let url = lines
+        .take_while(|l| !l.starts_with('['))
+        .find_map(|l| l.strip_prefix("url")?.trim_start().strip_prefix('='))?;
+    // only what follows the host: an address can hold a password before it
+    let (_, repo) = url.split_once("github.com")?;
+    let repo = repo.trim_start_matches([':', '/']).trim_end_matches('/');
+    let repo = repo.strip_suffix(".git").unwrap_or(repo);
+    (repo.split('/').count() == 2).then(|| repo.to_string())
+}
+
 const RELS: [&str; 3] = ["menus", "game", "debug"];
 
 /// True when the folder builds its own ISO with a `build.py`.
@@ -327,10 +370,8 @@ pub fn build(root: &Path, r: &Release, log: &mut dyn FnMut(&str)) -> Result<Buil
     let date = modtoml::build_date(root, r.key)?;
     let configure =
         fs::read_to_string(root.join("configure.py")).context("reading configure.py")?;
-    if !configure.contains("--build-file") {
-        bail!(
-            "this copy of mssb-dtk is too old to build a mod: update it from ProjectRio/mssb-dtk"
-        );
+    if let Some(why) = too_old_to_build(root) {
+        bail!("{why}");
     }
     if date.is_some() && !configure.contains("--build-date") {
         bail!(
@@ -357,7 +398,7 @@ pub fn build(root: &Path, r: &Release, log: &mut dyn FnMut(&str)) -> Result<Buil
     let ninja_file = format!("build/{}/mod.ninja", r.key);
     let mut c = python();
     c.args(["configure.py", "--version", r.key, "--non-matching"]);
-    c.args(["--build-file", &ninja_file]);
+    c.args([BUILD_FLAG, &ninja_file]);
     if let Some(d) = &date {
         c.args(["--build-date", d]);
     }
@@ -597,6 +638,45 @@ mod tests {
         )
         .unwrap();
         root
+    }
+
+    #[test]
+    fn an_old_copy_says_how_to_update() {
+        let root = folder("too-old");
+        assert_eq!(too_old(&root), None);
+        assert!(too_old_to_build(&root).unwrap().contains("git pull"));
+        fs::write(root.join("configure.py"), "--build-file").unwrap();
+        assert_eq!(too_old_to_build(&root), None);
+        // from before mssb-dtk listed the game's files
+        fs::remove_file(root.join("config/GYQE01/assets.txt")).unwrap();
+        assert!(too_old(&root).unwrap().contains("git pull"));
+        let g = crate::game::Game::detect(Some(&root), None);
+        assert!(g.problem.contains("too old"), "{}", g.problem);
+        // the decomp of another game
+        fs::rename(root.join("config/GYQE01"), root.join("config/GABE01")).unwrap();
+        assert_eq!(too_old(&root), None);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_clones_origin_leaves_out_a_password() {
+        let root = folder("origin");
+        assert_eq!(origin(&root), None);
+        fs::create_dir_all(root.join(".git")).unwrap();
+        for (url, want) in [
+            ("https://github.com/you/mssb-dtk.git", Some("you/mssb-dtk")),
+            ("https://me:secret@github.com/you/mod", Some("you/mod")),
+            ("git@github.com:you/mssb-dtk.git", Some("you/mssb-dtk")),
+            ("C:/somewhere/mssb-dtk", None),
+        ] {
+            let text = format!(
+                "[core]\n\tbare = false\n[remote \"origin\"]\n\turl = {url}\n\
+                 [remote \"upstream\"]\n\turl = https://github.com/ProjectRio/mssb-dtk\n"
+            );
+            fs::write(root.join(".git/config"), text).unwrap();
+            assert_eq!(origin(&root).as_deref(), want, "{url}");
+        }
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
