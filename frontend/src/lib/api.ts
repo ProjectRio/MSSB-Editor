@@ -89,13 +89,23 @@ export interface ParkKind {
   id: string; name: string; plural: string; help: string; layout: string | null
   edit: Can; min: number; max: number; more: Can; fewer: Can   // more: why not beyond max; fewer: why not below min
   height: Can; turn: Can; scale: Can; size: number
-  fields: ParkField[]; names: string[]
+  fields: ParkField[]; numbers: ParkNumber[]; aims: ParkAim[]; names: string[]
   models: [number, number[]][]; by: 'all' | 'row' | 'field'   // the models of day and night, and what the number before them is
   parts: ParkPart[]; new: ParkPart | null; changed: boolean; tables: string[]
 }
+export interface ParkNumber { id: string; label: string; unit: string; min: number; max: number; step: number }
+// Where one throws: the field `id` is the first direction, in degrees from straight out with the
+// clock seen from above, and `id.spread` how much further the last one is.
+export interface ParkAim { id: string; label: string; least: number; reach: number }
+// Numbers for all of a kind, or for the park when `kind` is null. `code` names what only a code mod changes.
+export interface ParkRules {
+  id: string; name: string; kind: string | null; help: string; code: string; edit: Can
+  rules: (ParkNumber & { value: number })[]; changed: boolean; tables: string[]
+}
 export interface ParkPoint { name: string; what: 'base' | 'fielder'; pos: number[] }
-export interface Park { kinds: ParkKind[]; layouts: [string, string][]; points: ParkPoint[]; stamp: string; why: string | null }
-export interface ParkDraft { from: number | null; pos: number[]; rot: number; scale: number[]; fields: Record<string, number> }
+export interface Park { kinds: ParkKind[]; rules: ParkRules[]; layouts: [string, string][]; points: ParkPoint[]; stamp: string; why: string | null }
+export interface ParkDraft { from: number | null; pos: number[]; rot: number; scale: number[]; fields: Record<string, number>; area: number[][] | null }
+export interface ParkDrafts { kinds: Record<string, ParkDraft[]>; rules: Record<string, Record<string, number>> }
 
 // Where the game's source uses a table of data, from the public decompilation.
 export interface CodeUse { file: string; line: number; fn: string | null }
@@ -267,7 +277,7 @@ export const api = {
   stadiums: () => j<{ stadiums: StadiumEntry[] }>('/api/stadiums'),
   stadium: (id: number) => j<StadiumDetail>('/api/stadiums/' + id),
   park: (id: number) => j<Park>(`/api/stadiums/${id}/parts`),
-  savePark: (id: number, stamp: string, kinds: Record<string, ParkDraft[]>) => j<Park>(`/api/stadiums/${id}/parts`, send({ stamp, kinds })),
+  savePark: (id: number, stamp: string, drafts: ParkDrafts) => j<Park>(`/api/stadiums/${id}/parts`, send({ stamp, ...drafts })),
   restorePark: (id: number, kinds: string[]) => j<Park>(`/api/stadiums/${id}/parts/restore`, send({ kinds })),
 }
 

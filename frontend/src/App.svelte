@@ -71,8 +71,9 @@
   <button class="nav" onclick={() => history.forward()} title="Forward (Alt+Right)" aria-label="Forward">→</button>
   <Search />
   <div class="status">
-    {#if ok}<UndoBar />{/if}
+    <!-- before Undo, which stays in place when this comes and goes -->
     {#if app.changes}<a class="pill rw" href={to('changes')}>{app.changes} changed</a>{/if}
+    {#if ok}<UndoBar />{/if}
     {#if ok}<PlayBar />{/if}
   </div>
 </header>

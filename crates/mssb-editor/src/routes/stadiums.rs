@@ -1,9 +1,9 @@
 //! The seven stadiums: files, models and props (Python routes/stadiums.py), and what stands in
 //! each.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
-use mssb_core::park_parts::{self, Draft};
+use mssb_core::park_parts::{self, Drafts};
 use mssb_core::stadiums;
 use mssb_core::store::Store;
 use mssb_core::values::Values;
@@ -76,7 +76,8 @@ fn change(
 #[derive(Deserialize)]
 struct Save {
     stamp: String,
-    kinds: BTreeMap<String, Vec<Draft>>,
+    #[serde(flatten)]
+    drafts: Drafts,
 }
 
 pub fn post_parts(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
@@ -86,9 +87,14 @@ pub fn post_parts(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
     // the write side: a change patches files other routes read
     let w = ctx.write();
     let st = w.as_ref().ok_or_else(|| no_game(ctx))?;
-    let kinds = body.kinds.keys().cloned().collect();
-    change(ctx, st, sid, &kinds, "Change what stands in", || {
-        park_parts::save(&st.game, &st.layout, sid, &body.stamp, &body.kinds)
+    let d = &body.drafts;
+    let kinds = d.kinds.keys().chain(d.rules.keys()).cloned().collect();
+    let what = match d.kinds.is_empty() {
+        true => "Change how things behave in",
+        false => "Change what stands in",
+    };
+    change(ctx, st, sid, &kinds, what, || {
+        park_parts::save(&st.game, &st.layout, sid, &body.stamp, d)
     })?;
     show(st, sid)
 }

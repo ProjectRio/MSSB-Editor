@@ -13,7 +13,8 @@ sounds, text and numbers of the game can all be changed. What it leaves out is u
       middle, its parts on the left, the selected part's settings on the right, and the same
       buttons to add, duplicate, replace, delete and restore. Stadiums come first:
   - [ ] What stands in a park: move, turn, add, delete. Built, and waits for a person's test.
-  - [ ] How it behaves: ball bounce, Thwomp and fireball speeds, the sandstorms' paths.
+  - [ ] How it behaves: ball bounce, Thwomp and fireball speeds, where sandstorms and
+        plants throw the ball, a Klaptrap's area. Built, and waits for a person's test.
   - [ ] Walls: drag a stretch of fence, change its height and surface, see how far from home
         it is, with the checks of a replaced mesh shown in the park.
   - [ ] Foul ground: see it, and change what the game reads from the park's file. Moving the

@@ -2,16 +2,16 @@
   // What stands in a park: a list of the things, the park in 3D and the selected one's settings.
   // Edits stay on this page until Save, which is one step for Undo.
   import { onMount, untrack } from 'svelte'
-  import { api, urls, type Can, type Park, type ParkDraft, type ParkKind, type ParkPart, type PropModel, type StadiumDetail } from './api'
+  import { api, urls, type Can, type Park, type ParkAim, type ParkDrafts, type ParkKind, type ParkPart, type ParkRules, type PropModel, type StadiumDetail } from './api'
   import { app } from './state.svelte'
-  import { go } from './router.svelte'
+  import { go, to } from './router.svelte'
   import { register } from './unsaved.svelte'
   import type { Action, ListGroup, Row } from './parts'
   import type { TagLegend } from './scene3d'
   import ActionBar from './ActionBar.svelte'
   import Inspector from './Inspector.svelte'
   import PartList from './PartList.svelte'
-  import ParkScene, { type Layers, type SceneItem } from './ParkScene.svelte'
+  import ParkScene, { around, type Layers, type SceneAim, type SceneItem } from './ParkScene.svelte'
 
   let { stadium, entry, night, park, onpark }: {
     stadium: StadiumDetail
@@ -27,19 +27,21 @@
     from: number | null             // its row, or the row it was copied from
     pos: number[]; rot: number; scale: number[]; fields: Record<string, number>
     area: number[][]; areaAt: number[]   // the area it walks in, when it stands at `areaAt`
+    shaped: boolean                 // its corners were moved on their own
     was: ParkPart | null            // as it is in the game; null for a new one
   }
   const YES: Can = { ok: true, why: null, needs: null }
   const no = (why: string): Can => ({ ok: false, why, needs: null })
 
   let drafts = $state<Record<string, Item[]>>({})
+  let rules = $state<Record<string, Record<string, number>>>({})   // each set of rules as it is on this page
   let selected = $state<string | null>(null)
   let layout = $state('')
   let hidden = $state<Record<string, boolean>>({})
   let layers = $state<Layers>({ field: true, ground: false, foul: false, scenery: true, points: false })
   let animate = $state(true)
   let lit = $state(true)
-  let mode = $state<'move' | 'turn'>('move')
+  let mode = $state<'move' | 'turn' | 'area'>('move')
   let busy = $state(false)
   let err = $state('')
   let note = $state('')
@@ -49,21 +51,27 @@
   let made = 0
 
   const itemOf = (p: ParkPart, id: string, was: ParkPart | null): Item =>
-    ({ id, from: p.row, pos: [...p.pos], rot: p.rot, scale: [...p.scale], fields: { ...p.fields }, area: p.area, areaAt: [...p.pos], was })
+    ({ id, from: p.row, pos: [...p.pos], rot: p.rot, scale: [...p.scale], fields: { ...p.fields }, area: p.area, areaAt: [...p.pos], shaped: false, was })
   const start = (p: Park) => Object.fromEntries(p.kinds.map(k => [k.id, k.parts.map(x => itemOf(x, `${k.id}:${x.row}`, x))]))
+
+  const startRules = (p: Park) => Object.fromEntries(p.rules.map(r => [r.id, Object.fromEntries(r.rules.map(x => [x.id, x.value]))]))
+
+  // what the line below the park says was undone
+  $effect(() => { if (app.undos) { note = ''; err = '' } })
 
   // the park was read, or read again after a save or an undo
   $effect.pre(() => {
     const p = park
     untrack(() => {
       drafts = start(p)
+      rules = startRules(p)
       if (!p.layouts.some(l => l[0] === layout)) layout = p.layouts[0]?.[0] ?? ''
       if (selected && !find(selected)) selected = null
     })
   })
 
   const kinds = $derived(park.kinds.filter(k => !k.layout || k.layout === layout))
-  const editable = $derived<Can>(park.kinds[0]?.edit ?? YES)
+  const editable = $derived<Can>(park.kinds[0]?.edit ?? park.rules[0]?.edit ?? YES)
   const kindOf = (id: string) => park.kinds.find(k => id.startsWith(k.id + ':'))
   function find(id: string): Item | undefined { const k = kindOf(id); return k && drafts[k.id]?.find(i => i.id === id) }
   const item = $derived(selected ? find(selected) : undefined)
@@ -71,12 +79,17 @@
   const place = $derived(kind && item ? drafts[kind.id].findIndex(i => i.id === item.id) : -1)
 
   const same = (a: number[], b: number[]) => a.every((v, i) => v === b[i])
-  const edited = (i: Item) => !!i.was && !(same(i.pos, i.was.pos) && i.rot === i.was.rot && same(i.scale, i.was.scale) && Object.entries(i.was.fields).every(([k, v]) => i.fields[k] === v))
+  const areaOf = (i: Item) => i.area.map(([x, z]) => [x + i.pos[0] - i.areaAt[0], z + i.pos[2] - i.areaAt[2]])
+  const reshaped = (i: Item) => i.shaped && !(i.was && same(areaOf(i).flat(), i.was.area.flat()))
+  const edited = (i: Item) => !!i.was && !(!reshaped(i) && same(i.pos, i.was.pos) && i.rot === i.was.rot && same(i.scale, i.was.scale) && Object.entries(i.was.fields).every(([k, v]) => i.fields[k] === v))
   function changesOf(k: ParkKind): number {
     const now = drafts[k.id] ?? []
     return now.filter(i => !i.was || edited(i)).length + k.parts.length - now.filter(i => i.was).length
   }
-  const count = $derived(park.kinds.reduce((n, k) => n + changesOf(k), 0))
+  const rulesChanged = (s: ParkRules) => Object.fromEntries(s.rules.filter(r => rules[s.id]?.[r.id] !== r.value).map(r => [r.id, rules[s.id][r.id]]))
+  const count = $derived(park.kinds.reduce((n, k) => n + changesOf(k), 0) + park.rules.reduce((n, s) => n + Object.keys(rulesChanged(s)).length, 0))
+  const rulesOf = (k: ParkKind | undefined) => park.rules.filter(s => s.kind === (k?.id ?? null))
+  const differs = (k: ParkKind) => k.changed || rulesOf(k).some(s => s.changed)
 
   const fieldOf = (k: ParkKind) => k.fields.find(f => !f.layout || f.layout === layout)
   function nameOf(k: ParkKind, i: Item, n: number): string {
@@ -85,8 +98,14 @@
     return what ? `${n + 1}. ${what}` : `${k.name} ${n + 1}`
   }
   const away = (p: number[]) => `${Math.hypot(p[0], p[2]).toFixed(1)} m`
+  const PARK = 'the-park'
+  const parkRules = $derived(rulesOf(undefined))
+  const whole = $derived<ListGroup[]>(!parkRules.length ? [] : [{
+    id: PARK, name: 'The park', changed: parkRules.some(s => s.changed),
+    items: [{ id: PARK, name: 'How the ball plays', mark: parkRules.some(s => Object.keys(rulesChanged(s)).length) ? 'edited' as const : undefined }],
+  }])
   const groups = $derived<ListGroup[]>(kinds.map(k => ({
-    id: k.id, name: k.plural, shown: !hidden[k.id], changed: k.changed,
+    id: k.id, name: k.plural, shown: !hidden[k.id], changed: differs(k),
     count: k.min === k.max ? `${k.max}` : `${drafts[k.id]?.length ?? 0} of ${k.max}`,
     items: (drafts[k.id] ?? []).map((i, n) => ({ id: i.id, name: nameOf(k, i, n), note: `${away(i.pos)} from home`, mark: !i.was ? 'new' as const : edited(i) ? 'edited' as const : undefined })),
   })))
@@ -105,16 +124,41 @@
   }
   const covered = $derived(new Set(park.kinds.flatMap(k => k.models.flatMap(m => m[1]))))
   const scenery = $derived(stadium.props.flatMap(p => p.models.filter(m => m.fixed && !covered.has(m.section) && forSky(m)).map(m => glb(p.entry, m))))
+  const AIMS = [0x5aa9ff, 0xff9a4f]
+  const css = (n: number) => '#' + AIMS[n % 2].toString(16)
+  const width = (a: ParkAim) => a.id + '.spread'
+  const aimsOf = (k: ParkKind, i: Item): SceneAim[] => k.aims.map((a, n) => ({ from: i.fields[a.id], spread: i.fields[width(a)], reach: a.reach, colour: AIMS[n % 2] }))
+
+  const cross = (a: number[], b: number[], p: number[]) => (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])
+  /** Why the game couldn't use an area. */
+  function areaProblem(i: Item): string {
+    if (!i.shaped) return ''
+    const c = around(areaOf(i))
+    if (c.some((p, n) => cross(p, c[(n + 1) % 4], c[(n + 2) % 4]) < 0)) return 'The area bends inwards. Move a corner out.'
+    return c.some((p, n) => cross(p, c[(n + 1) % 4], [i.pos[0], i.pos[2]]) < 0) ? 'The Klaptrap is outside its area.' : ''
+  }
+  const BROKEN = 'The original game has corner 1 in the wrong place, so this Klaptrap keeps to a part of its area. With "Corner 1, out" at 61.4 it uses all of it.'
+  /** Whether the game can use only a part of an area. One of its own has a corner in the wrong place. */
+  const broken = (i: Item) => {
+    const c = areaOf(i)
+    return c.length === 4 && !i.shaped && (cross(c[0], c[1], c[2]) < 0) !== (cross(c[1], c[3], c[0]) < 0)
+  }
+  function setCorner(i: Item, n: number, at: number[]) {
+    i.area = areaOf(i).map((c, m) => m === n ? at : c)
+    i.areaAt = [...i.pos]
+    i.shaped = true
+  }
   const items = $derived<SceneItem[]>(kinds.filter(k => !hidden[k.id]).flatMap(k => (drafts[k.id] ?? []).map((i, n) => ({
     id: i.id, urls: modelsOf(k, i, n).map(p => glb(p.file, p.m)), pos: [...i.pos], rot: i.rot, scale: i.scale.map(s => s * k.size),
-    area: i.area.map(([x, z]) => [x + i.pos[0] - i.areaAt[0], z + i.pos[2] - i.areaAt[2]]),
+    area: areaOf(i), areaBad: !!areaProblem(i), aims: aimsOf(k, i),
   }))))
 
   function select(id: string | null, fromList = false) {
+    if (id === PARK) id = null
     selected = id
     note = ''
     const k = id ? kindOf(id) : undefined
-    if (k && !k.turn.ok) mode = 'move'
+    if (k && mode === 'turn' && !k.turn.ok || mode === 'area' && !find(id ?? '')?.area.length) mode = 'move'
     if (!id || !k || !fromList) return
     hidden[k.id] = false
     if (!view?.inView(id)) view?.look(id)
@@ -163,22 +207,27 @@
     const k = kind, i = item
     const pick = no('Select one first, in the list or in the park.')
     const model = k && i ? modelsOf(k, i, place)[0] : undefined
-    const back = k ? [k] : park.kinds.filter(x => x.changed)
+    const back = k ? [k] : park.kinds.filter(differs)
+    const sets = k ? [] : parkRules.filter(s => s.changed)
     const restorable = !editable.ok ? editable
       : count ? no('Save or cancel your edits first.')
-      : back.some(x => x.changed) ? YES
+      : back.some(differs) || sets.length ? YES
       : no(k ? `The ${k.plural.toLowerCase()} are as in the original game.` : 'Everything here is as in the original game.')
     return [
       { id: 'duplicate', label: 'Duplicate', can: k && i ? canAdd(k) : pick, run: () => duplicate(k!, i!) },
       { id: 'replace', label: 'Replace model', can: model ? YES : k ? no('It has no model of its own.') : pick, title: 'Opens the file its model is in, where you can put in your own', run: () => go('file', model!.file) },
       { id: 'delete', label: 'Delete', danger: true, can: k && i ? canDelete(k) : pick, run: () => remove(k!, i!) },
-      { id: 'restore', label: k ? `Restore ${k.plural}` : 'Restore all', can: restorable, title: 'Puts back what the original game has', run: () => restore(back.map(x => x.id)) },
+      { id: 'restore', label: k ? `Restore ${k.plural}` : 'Restore all', can: restorable, title: 'Puts back what the original game has', run: () => restore([...back, ...sets].map(x => x.id)) },
     ]
   })
 
+  const ruleRows = (sets: ParkRules[]) => sets.flatMap<Row>(s => [
+    { kind: 'head', id: s.id, label: s.name, note: s.help, code: s.code },
+    ...s.rules.map(({ value, ...r }): Row => ({ kind: 'number', ...r, id: `${s.id}.${r.id}`, value: rules[s.id]?.[r.id] ?? value, can: s.edit, set: v => (rules[s.id][r.id] = v) })),
+  ])
   const rows = $derived.by<Row[]>(() => {
     const k = kind, i = item
-    if (!k || !i) return []
+    if (!k || !i) return ruleRows(parkRules)
     const num = (id: string, label: string, value: number, can: Can, set: (v: number) => void, more = {}): Row =>
       ({ kind: 'number', id, label, value, can: k.edit.ok ? can : k.edit, set, unit: 'm', min: -LIMIT, max: LIMIT, ...more })
     const out: Row[] = k.fields.filter(f => !f.layout || f.layout === layout).map(f =>
@@ -190,7 +239,20 @@
     if (k.scale.ok) ['Size, across', 'Size, up', 'Size, deep'].forEach((label, n) =>
       out.push(num('s' + n, label, i.scale[n], YES, v => (i.scale[n] = v), { unit: '×', step: 0.1, min: 0.01, max: 100 })))
     out.push({ kind: 'text', id: 'away', label: 'Distance from home', value: away(i.pos) })
-    return out
+    for (const x of k.numbers) out.push(num(x.id, x.label, i.fields[x.id], YES, v => (i.fields[x.id] = v), x))
+    k.aims.forEach((a, n) => {
+      out.push({ kind: 'head', id: a.id + '.head', label: a.label, colour: css(n), note: n ? undefined : '0° is straight out from home, 90° is right. It goes with the clock from the first direction.' })
+      out.push(num(a.id, 'First direction', i.fields[a.id], YES, v => (i.fields[a.id] = (v % 360 + 360) % 360), { unit: '°', step: 5, min: -360, max: 360 }))
+      out.push(num(width(a), 'How wide', i.fields[width(a)], YES, v => (i.fields[width(a)] = v), { unit: '°', step: 5, min: a.least, max: 360 }))
+    })
+    if (i.area.length) {
+      out.push({ kind: 'head', id: 'area', label: 'Area', note: broken(i) ? BROKEN : 'It stays inside this. Press Area in the park to drag the corners.', warn: areaProblem(i) })
+      areaOf(i).forEach((c, n) => {
+        out.push(num(`c${n}x`, `Corner ${n + 1}, right`, c[0], YES, v => setCorner(i, n, [v, c[1]])))
+        out.push(num(`c${n}z`, `Corner ${n + 1}, out`, 0 - c[1], YES, v => setCorner(i, n, [c[0], 0 - v])))
+      })
+    }
+    return [...out, ...ruleRows(rulesOf(k))]
   })
 
   async function save(): Promise<boolean> {
@@ -198,8 +260,9 @@
     busy = true; err = ''; note = ''
     const k = kind, at = place
     try {
-      const out: Record<string, ParkDraft[]> = {}
-      for (const x of park.kinds) if (changesOf(x)) out[x.id] = drafts[x.id].map(({ from, pos, rot, scale, fields }) => ({ from, pos, rot, scale, fields }))
+      const out: ParkDrafts = { kinds: {}, rules: {} }
+      for (const x of park.kinds) if (changesOf(x)) out.kinds[x.id] = drafts[x.id].map(i => ({ from: i.from, pos: i.pos, rot: i.rot, scale: i.scale, fields: i.fields, area: reshaped(i) ? areaOf(i) : null }))
+      for (const s of park.rules) { const r = rulesChanged(s); if (Object.keys(r).length) out.rules[s.id] = r }
       onpark(await api.savePark(stadium.id, park.stamp, out))
       selected = k && at >= 0 ? `${k.id}:${at}` : null
       await app.edited()
@@ -209,6 +272,7 @@
   }
   function cancel() {
     drafts = start(park)
+    rules = startRules(park)
     if (selected && !find(selected)) selected = null
     err = ''; note = ''
   }
@@ -252,18 +316,20 @@
 <!-- in two rows, so that the park stays where it is when a selection changes the second -->
 <div class="actions"><ActionBar actions={adds} /><ActionBar {actions} /></div>
 
-<div class="editor">
-  <div class="side list"><PartList {groups} {selected} onselect={id => select(id, true)} ontoggle={g => (hidden[g] = !hidden[g])} /></div>
+<div class="frame"><div class="editor">
+  <div class="side list"><PartList groups={[...whole, ...groups]} selected={selected ?? PARK} onselect={id => select(id, true)} ontoggle={g => (hidden[g] = !hidden[g])} /></div>
   <div class="middle">
     <ParkScene bind:this={view} bind:legend bind:names {entry} {items} {scenery} points={park.points} {layers} {selected} {animate} {lit}
       mode={kind?.edit.ok ? mode : null} height={!!kind?.height.ok} turn={!!kind?.turn.ok}
       onselect={id => select(id)} onkey={key}
-      onmove={(id, pos, rot) => { const i = find(id); if (i) { i.pos = pos; i.rot = rot } }} />
+      onmove={(id, pos, rot) => { const i = find(id); if (i) { i.pos = pos; i.rot = rot } }}
+      oncorner={(id, n, at) => { const i = find(id); if (i) setCorner(i, n, at) }} />
     <div class="over">
       {#if item && kind}
         {#if kind.edit.ok}
           <button class="chip" class:on={mode === 'move'} onclick={() => (mode = 'move')}>Move</button>
           {#if kind.turn.ok}<button class="chip" class:on={mode === 'turn'} onclick={() => (mode = 'turn')}>Turn</button>{/if}
+          {#if item.area.length}<button class="chip" class:on={mode === 'area'} onclick={() => (mode = 'area')}>Area</button>{/if}
         {/if}
         <button class="chip" onclick={() => view?.look(item!.id)}>Look at it</button>
       {/if}
@@ -279,10 +345,13 @@
     {:else}
       {#if !editable.ok}<p class="small">{editable.why}</p>{/if}
       <p class="dim small">Click something in the park or in the list to {editable.ok ? 'move it or change it' : 'see where it is'}.</p>
+      {#if rows.length}
+        <Inspector title="The park" {rows}><a class="small" href={to('values', parkRules[0].tables[0])}>Compare the ball in all stadiums</a></Inspector>
+      {/if}
       <p class="dim small">Drag to turn the view, right-drag to shift it, wheel to zoom. W, A, S, D fly, Q and E go down and up.</p>
     {/if}
   </div>
-</div>
+</div></div>
 
 <div class="savebar" role="status">
   {#if count}
@@ -308,9 +377,11 @@
   .over .chip { pointer-events: auto; opacity: .92; }
   .push { flex: 1; }
   .savebar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 8px; min-height: 34px; }
-  @media (max-width: 900px) {
-    .editor { grid-template-columns: 170px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; height: 84vh; }
-    .side:last-child { grid-column: 1 / -1; border-top: 1px solid var(--line); max-height: 220px; }
+  .frame { container-type: inline-size; }
+  @container (max-width: 960px) {
+    /* the settings go below, so that the park keeps its width; always as tall, so that it stays where it is */
+    .editor { grid-template-columns: 190px minmax(0, 1fr); grid-template-rows: minmax(300px, 1fr) 190px; height: max(560px, 100vh - 260px); }
+    .side:last-child { grid-column: 1 / -1; border-top: 1px solid var(--line); }
     .middle { border-right: 0; }
   }
 </style>

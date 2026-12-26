@@ -79,8 +79,8 @@
     return twins.length > 1 ? `${kind} ${String.fromCharCode(65 + twins.indexOf(f as any))}` : kind
   }
   const editable = $derived(!!park?.kinds.length)
-  // the curated stadium tables: how the park plays
-  const parkTables = $derived(app.tables.filter(t => t.curated && t.about === 'stadium'))
+  // the curated stadium tables that the park's editor doesn't have
+  const parkTables = $derived(app.tables.filter(t => t.curated && t.about === 'stadium' && !park?.rules.some(r => r.tables.includes(t.key))))
 
   async function exportDolphin() {
     if (!entry) return
@@ -115,13 +115,12 @@
     <div class="crumb"><a href={to('stadiums')}>Stadiums</a></div>
     {#if err}
       <div class="card warn">{err}</div>
-    {:else if !d}
-      <div class="dim">{loading ? 'loading…' : ''}</div>
     {:else}
+      <!-- all of this is there before the park is read, so that nothing moves when it is -->
       <div class="pagehead">
         <div>
-          <h1>{d.name}</h1>
-          <div class="dim small">stadium {d.id + 1} of 7 · {d.files.length} file{d.files.length === 1 ? '' : 's'}{d.props.length ? ` · ${d.props.length} prop${d.props.length === 1 ? '' : 's'}` : ''}</div>
+          <h1>{d?.name ?? app.stadiums[pos]?.name ?? ''}</h1>
+          <div class="dim small">{#if d}stadium {d.id + 1} of 7 · {d.files.length} file{d.files.length === 1 ? '' : 's'}{d.props.length ? ` · ${d.props.length} prop${d.props.length === 1 ? '' : 's'}` : ''}{:else}{loading ? 'loading…' : '\u00a0'}{/if}</div>
         </div>
         <div class="row">
           {#if shownFile && editable && entry !== null}<a class="btn" href={urls.scene(entry)} title="The whole park as one glTF model">Download model</a>{/if}
@@ -135,6 +134,8 @@
         {#if prev && next} · {/if}
         {#if next}<a href={to('stadiums', next.id)}>{next.name} →</a>{/if}
       </div>
+    {/if}
+    {#if d && !err}
 
       <section class="block">
         <h2>The park</h2>

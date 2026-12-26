@@ -34,6 +34,20 @@ fn the_source_says_what_the_disc_holds() {
             let park = park_parts::park(&st.game, &st.layout, sid).unwrap();
             assert_eq!(park.why, None, "{release}: park {sid}");
             assert_eq!(park.points.len(), 14, "{release}: park {sid}");
+            // how it behaves: the ball first, and in the European version for 50 and 60 Hz
+            assert_eq!(
+                park.rules.len(),
+                [1, 3, 1, 2, 1, 2, 2][sid],
+                "{release}: park {sid}"
+            );
+            for r in park.rules {
+                assert!(r.edit.ok && !r.changed, "{release}: {} {:?}", r.id, r.edit);
+                for x in r.rules {
+                    let n = x.number;
+                    let fits = (n.min..=n.max).contains(&x.value) && x.value > 0.0;
+                    assert!(fits, "{release}: {} {} is {}", r.id, n.id, x.value);
+                }
+            }
             for k in park.kinds {
                 assert!(k.edit.ok && !k.changed, "{release}: {} {:?}", k.id, k.edit);
                 let n = k.parts.len();

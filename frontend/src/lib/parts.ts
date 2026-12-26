@@ -6,3 +6,4 @@ export type Row =
   | { kind: 'number'; id: string; label: string; value: number; unit?: string; step?: number; min?: number; max?: number; can: Can; set: (v: number) => void }
   | { kind: 'choice'; id: string; label: string; value: number; options: [number, string][]; can: Can; set: (v: number) => void }
   | { kind: 'text'; id: string; label: string; value: string }
+  | { kind: 'head'; id: string; label: string; colour?: string; note?: string; warn?: string; code?: string }   // starts a group; code: what of it only a code mod changes
