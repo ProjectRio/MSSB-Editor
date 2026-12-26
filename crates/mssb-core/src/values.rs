@@ -24,7 +24,7 @@ use crate::chars;
 use crate::cmacro::FileMacros;
 use crate::cnames::{self, Constants, Names};
 use crate::cstruct::{self, FileDecls, Shape, POINTER};
-use crate::ctable::{self, Cell, Literal};
+use crate::ctable::{self, Cell, Literal, NewRow};
 use crate::ctext;
 use crate::cver;
 use crate::decomp;
@@ -243,7 +243,7 @@ fn short(v: f32) -> f64 {
 }
 
 /// One table in the list.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct TableInfo {
     pub key: String,
     pub name: String,
@@ -282,7 +282,7 @@ pub struct Choice {
 }
 
 /// One table with its numbers or strings.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct Table {
     pub table: TableInfo,
     pub rows: Vec<String>,
@@ -302,6 +302,9 @@ pub struct Table {
     pub plain: Vec<usize>,
     /// Elements that can be seen but not changed.
     pub locked: Vec<usize>,
+    /// The first of the locked values at the end that a save of whole rows can still write.
+    #[serde(skip)]
+    pub open: Option<usize>,
     pub editable: bool,
     pub why_not: Option<String>,
     /// The other releases that a change here changes too, and how many of the values they share.
@@ -898,6 +901,8 @@ struct Cells {
     original: Vec<Val>,
     /// Elements that can't be changed.
     locked: Vec<usize>,
+    /// The first of the locked cells that new rows can fill.
+    open: Option<usize>,
     /// Why none can.
     why_not: Option<String>,
     /// How many of the elements each other release is built with too.
@@ -1041,6 +1046,7 @@ impl<'a> Values<'a> {
                 now,
                 original,
                 locked: Vec::new(),
+                open: None,
                 why_not,
                 shared: BTreeMap::new(),
                 names: s.sym.names.clone(),
@@ -1162,6 +1168,7 @@ impl<'a> Values<'a> {
             choose,
             plain: n.plain,
             locked: n.locked,
+            open: n.open,
             editable: n.why_not.is_none(),
             why_not: n.why_not,
             shared_count: shared.values().copied().max().unwrap_or(0),
@@ -1169,6 +1176,12 @@ impl<'a> Values<'a> {
             by: s.sym.uses.clone(),
             by_total: s.sym.uses_total,
         })
+    }
+
+    /// The key of the table that the decomp calls `name`, or None when this game has none.
+    pub fn key_of(&self, name: &str) -> Option<String> {
+        let mut all = all_specs(&self.ix);
+        Some(all.find(|s| self.ok && s.sym.name == name)?.key())
     }
 
     /// The numbers of the table that the decomp calls `name`, or None when this game has none.
@@ -1194,7 +1207,8 @@ impl<'a> Values<'a> {
         // the names picked, for the source
         let mut picked: HashMap<usize, String> = HashMap::new();
         for (&i, c) in changes {
-            if i >= n.now.len() || n.locked.contains(&i) {
+            let left_out = n.open.is_some_and(|from| i >= from);
+            if i >= n.now.len() || (n.locked.contains(&i) && !left_out) {
                 return edit_error(format!(
                     "value {} of {} can't be changed",
                     i + 1,
@@ -1226,6 +1240,26 @@ impl<'a> Values<'a> {
                 .find(s.sym)
                 .ok_or_else(|| anyhow!("{} isn't readable here", s.sym.name))?;
             let (mut numbers, mut texts) = (Vec::new(), Vec::new());
+            // rows the source leaves out, up to the last changed one
+            let mut rows: Vec<NewRow> = Vec::new();
+            if let Some(from) = n.open {
+                let per = s.fields.len();
+                let last = edits.iter().map(|(i, _)| *i + 1).max().unwrap_or(0);
+                let mut values = n.now.clone();
+                for (i, v) in edits.extract_if(.., |(i, _)| *i >= from) {
+                    values[i] = v;
+                }
+                let mut cell = |i: usize| match (&values[i], s.kind(i)) {
+                    (Val::Num(v), Kind::Num(n)) => {
+                        let kind = (n == Num::F32, n.is_float());
+                        Ok((i, *v, kind, picked.remove(&i)))
+                    }
+                    _ => Err(anyhow!("{} can't have more rows", s.sym.name)),
+                };
+                for row in (from..last).step_by(per) {
+                    rows.push((row..row + per).map(&mut cell).collect::<Result<_>>()?);
+                }
+            }
             for (i, v) in edits {
                 match (v, s.kind(i)) {
                     (Val::Num(v), Kind::Num(n)) => {
@@ -1238,7 +1272,7 @@ impl<'a> Values<'a> {
             let cells = written_cells(&s, src)?;
             let out = src
                 .text
-                .write_cells(&s.sym.name, &cells, &numbers, &texts)?;
+                .write_cells(&s.sym.name, &cells, &numbers, &texts, &rows)?;
             let tmp = src.path.with_extension("c.tmp");
             fs::write(&tmp, out)?;
             fs::rename(&tmp, &src.path)?;
@@ -1328,6 +1362,22 @@ fn written_cells(s: &Spec<'_>, src: &Source) -> Result<Vec<Cell>> {
     Ok((0..s.count()).map(pick).collect())
 }
 
+/// The first cell of the rows the source leaves out at the end of a table, when they can be
+/// written like the last row that is there.
+fn open_rows(s: &Spec<'_>, cells: &[Cell]) -> Option<usize> {
+    let per = s.fields.len();
+    s.shape.as_ref()?;
+    let in_order = (0..per).all(|i| s.field(i).index == i);
+    if s.dims.len() != 1 || !in_order || cells.len() != s.elements() * per {
+        return None;
+    }
+    let left_out = cells.iter().rev().take_while(|c| **c == Cell::Missing);
+    let from = (cells.len() - left_out.count()).next_multiple_of(per);
+    let last = cells.get(from.checked_sub(per)?..from)?;
+    let plain = |c: &Cell| matches!(c, Cell::Number(_) | Cell::Name(_));
+    (from < cells.len() && last.iter().all(plain)).then_some(from)
+}
+
 /// A table's cells as the source writes them. `now` is what the original holds.
 fn from_source(tree: &Tree, ix: &SourceIndex, s: &Spec<'_>, now: Vec<Val>) -> Cells {
     // the disc's executables hold the original; the source holds what will be built
@@ -1335,6 +1385,7 @@ fn from_source(tree: &Tree, ix: &SourceIndex, s: &Spec<'_>, now: Vec<Val>) -> Ce
         now: now.clone(),
         original: now,
         locked: Vec::new(),
+        open: None,
         why_not: None,
         shared: BTreeMap::new(),
         names: BTreeMap::new(),
@@ -1444,6 +1495,7 @@ fn from_source(tree: &Tree, ix: &SourceIndex, s: &Spec<'_>, now: Vec<Val>) -> Ce
     if out.locked.len() == cells.len() {
         out.why_not = Some(plain.into());
     }
+    out.open = open_rows(s, &cells);
     if !out.names.is_empty() {
         out.plain = (0..cells.len())
             .filter(|&i| {

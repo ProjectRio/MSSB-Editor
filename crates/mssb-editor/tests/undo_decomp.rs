@@ -97,6 +97,24 @@ fn every_step_goes_back_and_forward() {
     let path = format!("/api/table?key={key}");
     post(&path, &json!({"changes": {"0": "CHAR_ID_LUIGI"}}));
     was.push(now());
+    // more of a park's things than the source writes rows for
+    let path = "/api/stadiums/4/parts";
+    let park = send("GET", path, "", Vec::new());
+    let mut blocks = park["kinds"][0]["parts"].as_array().unwrap().clone();
+    let n = blocks.len();
+    blocks.resize(20, park["kinds"][0]["new"].clone());
+    for b in &mut blocks {
+        b["from"] = b["row"].clone();
+    }
+    let edit = json!({"stamp": park["stamp"], "kinds": {"blocks": blocks}});
+    let made = post(path, &edit);
+    assert_eq!(made["kinds"][0]["parts"].as_array().unwrap().len(), 20);
+    was.push(now());
+    let back = post(&format!("{path}/restore"), &json!({"kinds": ["blocks"]}));
+    let back = &back["kinds"][0];
+    assert_eq!(back["parts"].as_array().unwrap().len(), n);
+    assert_eq!(back["changed"], json!(false));
+    was.push(now());
 
     let same = |i: usize, when: &str| {
         let (a, b) = (now(), &was[i]);

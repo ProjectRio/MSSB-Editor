@@ -1,0 +1,316 @@
+<script lang="ts">
+  // What stands in a park: a list of the things, the park in 3D and the selected one's settings.
+  // Edits stay on this page until Save, which is one step for Undo.
+  import { onMount, untrack } from 'svelte'
+  import { api, urls, type Can, type Park, type ParkDraft, type ParkKind, type ParkPart, type PropModel, type StadiumDetail } from './api'
+  import { app } from './state.svelte'
+  import { go } from './router.svelte'
+  import { register } from './unsaved.svelte'
+  import type { Action, ListGroup, Row } from './parts'
+  import type { TagLegend } from './scene3d'
+  import ActionBar from './ActionBar.svelte'
+  import Inspector from './Inspector.svelte'
+  import PartList from './PartList.svelte'
+  import ParkScene, { type Layers, type SceneItem } from './ParkScene.svelte'
+
+  let { stadium, entry, night, park, onpark }: {
+    stadium: StadiumDetail
+    entry: number                   // the park's file that is shown
+    night: boolean
+    park: Park
+    onpark: (p: Park) => void       // the park as it is after a save
+  } = $props()
+
+  /** A thing as it is on this page. */
+  interface Item {
+    id: string
+    from: number | null             // its row, or the row it was copied from
+    pos: number[]; rot: number; scale: number[]; fields: Record<string, number>
+    area: number[][]; areaAt: number[]   // the area it walks in, when it stands at `areaAt`
+    was: ParkPart | null            // as it is in the game; null for a new one
+  }
+  const YES: Can = { ok: true, why: null, needs: null }
+  const no = (why: string): Can => ({ ok: false, why, needs: null })
+
+  let drafts = $state<Record<string, Item[]>>({})
+  let selected = $state<string | null>(null)
+  let layout = $state('')
+  let hidden = $state<Record<string, boolean>>({})
+  let layers = $state<Layers>({ field: true, ground: false, foul: false, scenery: true, points: false })
+  let animate = $state(true)
+  let lit = $state(true)
+  let mode = $state<'move' | 'turn'>('move')
+  let busy = $state(false)
+  let err = $state('')
+  let note = $state('')
+  let legend = $state.raw<TagLegend[]>([])
+  let names = $state.raw<Record<string, string>>({})
+  let view = $state<ParkScene>()
+  let made = 0
+
+  const itemOf = (p: ParkPart, id: string, was: ParkPart | null): Item =>
+    ({ id, from: p.row, pos: [...p.pos], rot: p.rot, scale: [...p.scale], fields: { ...p.fields }, area: p.area, areaAt: [...p.pos], was })
+  const start = (p: Park) => Object.fromEntries(p.kinds.map(k => [k.id, k.parts.map(x => itemOf(x, `${k.id}:${x.row}`, x))]))
+
+  // the park was read, or read again after a save or an undo
+  $effect.pre(() => {
+    const p = park
+    untrack(() => {
+      drafts = start(p)
+      if (!p.layouts.some(l => l[0] === layout)) layout = p.layouts[0]?.[0] ?? ''
+      if (selected && !find(selected)) selected = null
+    })
+  })
+
+  const kinds = $derived(park.kinds.filter(k => !k.layout || k.layout === layout))
+  const editable = $derived<Can>(park.kinds[0]?.edit ?? YES)
+  const kindOf = (id: string) => park.kinds.find(k => id.startsWith(k.id + ':'))
+  function find(id: string): Item | undefined { const k = kindOf(id); return k && drafts[k.id]?.find(i => i.id === id) }
+  const item = $derived(selected ? find(selected) : undefined)
+  const kind = $derived(selected ? kindOf(selected) : undefined)
+  const place = $derived(kind && item ? drafts[kind.id].findIndex(i => i.id === item.id) : -1)
+
+  const same = (a: number[], b: number[]) => a.every((v, i) => v === b[i])
+  const edited = (i: Item) => !!i.was && !(same(i.pos, i.was.pos) && i.rot === i.was.rot && same(i.scale, i.was.scale) && Object.entries(i.was.fields).every(([k, v]) => i.fields[k] === v))
+  function changesOf(k: ParkKind): number {
+    const now = drafts[k.id] ?? []
+    return now.filter(i => !i.was || edited(i)).length + k.parts.length - now.filter(i => i.was).length
+  }
+  const count = $derived(park.kinds.reduce((n, k) => n + changesOf(k), 0))
+
+  const fieldOf = (k: ParkKind) => k.fields.find(f => !f.layout || f.layout === layout)
+  function nameOf(k: ParkKind, i: Item, n: number): string {
+    if (k.names.length) return `${k.name} ${k.names[n]}`
+    const f = fieldOf(k), what = f?.options.find(o => o[0] === i.fields[f.id])?.[1]
+    return what ? `${n + 1}. ${what}` : `${k.name} ${n + 1}`
+  }
+  const away = (p: number[]) => `${Math.hypot(p[0], p[2]).toFixed(1)} m`
+  const groups = $derived<ListGroup[]>(kinds.map(k => ({
+    id: k.id, name: k.plural, shown: !hidden[k.id], changed: k.changed,
+    count: k.min === k.max ? `${k.max}` : `${drafts[k.id]?.length ?? 0} of ${k.max}`,
+    items: (drafts[k.id] ?? []).map((i, n) => ({ id: i.id, name: nameOf(k, i, n), note: `${away(i.pos)} from home`, mark: !i.was ? 'new' as const : edited(i) ? 'edited' as const : undefined })),
+  })))
+
+  // the models: a kind gives their numbers in the park's prop file
+  // animations that happen once (a block breaking, a plant eating) are not something to loop
+  const ONE_SHOT = /clash|parts00_01|eat|nomikomi|throw|modori|open/
+  const models = $derived(new Map(stadium.props.flatMap(p => p.models.map(m => [m.section, { file: p.entry, m }] as const))))
+  const forSky = (m: PropModel) => !m.when || m.when === (night ? 'night' : 'day')
+  const glb = (file: number, m: PropModel) => urls.glb(file, m.section, m.banks.filter(b => !ONE_SHOT.test(b.name)).map(b => b.key).join(',') || undefined)
+  function modelsOf(k: ParkKind, i: Item, n: number): { file: number; m: PropModel }[] {
+    const f = fieldOf(k)
+    const by = k.by === 'all' ? 0 : k.by === 'row' ? n : f ? i.fields[f.id] : -1
+    const sections = k.models.find(x => x[0] === by)?.[1] ?? []
+    return sections.flatMap(s => { const p = models.get(s); return p && forSky(p.m) ? [p] : [] })
+  }
+  const covered = $derived(new Set(park.kinds.flatMap(k => k.models.flatMap(m => m[1]))))
+  const scenery = $derived(stadium.props.flatMap(p => p.models.filter(m => m.fixed && !covered.has(m.section) && forSky(m)).map(m => glb(p.entry, m))))
+  const items = $derived<SceneItem[]>(kinds.filter(k => !hidden[k.id]).flatMap(k => (drafts[k.id] ?? []).map((i, n) => ({
+    id: i.id, urls: modelsOf(k, i, n).map(p => glb(p.file, p.m)), pos: [...i.pos], rot: i.rot, scale: i.scale.map(s => s * k.size),
+    area: i.area.map(([x, z]) => [x + i.pos[0] - i.areaAt[0], z + i.pos[2] - i.areaAt[2]]),
+  }))))
+
+  function select(id: string | null, fromList = false) {
+    selected = id
+    note = ''
+    const k = id ? kindOf(id) : undefined
+    if (k && !k.turn.ok) mode = 'move'
+    if (!id || !k || !fromList) return
+    hidden[k.id] = false
+    if (!view?.inView(id)) view?.look(id)
+  }
+
+  // someone who has the code open needs no button that opens it
+  const limit = (c: Can): Can => c.needs === 'mod' && app.game?.layout === 'decomp' ? no(`${c.why} The code would have to change first.`) : c
+  const size = (k: ParkKind) => drafts[k.id]?.length ?? 0
+  const canAdd = (k: ParkKind): Can => !k.edit.ok ? k.edit : size(k) < k.max ? YES : limit(k.more)
+  const canDelete = (k: ParkKind): Can => !k.edit.ok ? k.edit : size(k) > k.min ? YES : limit(k.fewer)
+
+  const LIMIT = 500                 // as far from home as the editor takes
+  function put(k: ParkKind, i: Item) {
+    drafts[k.id].push(i)
+    hidden[k.id] = false
+    select(i.id)
+  }
+  function add(k: ParkKind) {
+    if (!k.new) return
+    const i = itemOf(k.new, `${k.id}:new${++made}`, null)
+    const at = view?.middle() ?? i.pos
+    const near = (v: number) => Math.round(Math.max(-110, Math.min(110, v)) * 10) / 10
+    i.pos = [near(at[0]), i.pos[1], near(at[2])]
+    put(k, i)
+    note = 'Added in the middle of the view. Drag the arrows to move it.'
+  }
+  function duplicate(k: ParkKind, i: Item) {
+    put(k, { ...$state.snapshot(i), id: `${k.id}:new${++made}`, pos: [i.pos[0] + 5, i.pos[1], i.pos[2]], was: null })
+    note = 'The copy is beside it.'
+  }
+  function remove(k: ParkKind, i: Item) {
+    const n = place
+    drafts[k.id].splice(n, 1)
+    select(drafts[k.id][Math.min(n, size(k) - 1)]?.id ?? null)
+    note = i.was ? `${k.name} deleted. The game won't place it once you save.` : `${k.name} deleted.`
+  }
+
+  function setField(k: ParkKind, i: Item, id: string, v: number) {
+    i.fields[id] = v
+    // one on the ground is drawn there, whatever its height was
+    if (k.id === 'star-panels' && v === 5) i.pos[1] = 0.02
+  }
+
+  const adds = $derived<Action[]>(kinds.map(k => ({ id: 'add-' + k.id, label: `Add ${k.name}`, can: canAdd(k), run: () => add(k) })))
+  const actions = $derived.by<Action[]>(() => {
+    const k = kind, i = item
+    const pick = no('Select one first, in the list or in the park.')
+    const model = k && i ? modelsOf(k, i, place)[0] : undefined
+    const back = k ? [k] : park.kinds.filter(x => x.changed)
+    const restorable = !editable.ok ? editable
+      : count ? no('Save or cancel your edits first.')
+      : back.some(x => x.changed) ? YES
+      : no(k ? `The ${k.plural.toLowerCase()} are as in the original game.` : 'Everything here is as in the original game.')
+    return [
+      { id: 'duplicate', label: 'Duplicate', can: k && i ? canAdd(k) : pick, run: () => duplicate(k!, i!) },
+      { id: 'replace', label: 'Replace model', can: model ? YES : k ? no('It has no model of its own.') : pick, title: 'Opens the file its model is in, where you can put in your own', run: () => go('file', model!.file) },
+      { id: 'delete', label: 'Delete', danger: true, can: k && i ? canDelete(k) : pick, run: () => remove(k!, i!) },
+      { id: 'restore', label: k ? `Restore ${k.plural}` : 'Restore all', can: restorable, title: 'Puts back what the original game has', run: () => restore(back.map(x => x.id)) },
+    ]
+  })
+
+  const rows = $derived.by<Row[]>(() => {
+    const k = kind, i = item
+    if (!k || !i) return []
+    const num = (id: string, label: string, value: number, can: Can, set: (v: number) => void, more = {}): Row =>
+      ({ kind: 'number', id, label, value, can: k.edit.ok ? can : k.edit, set, unit: 'm', min: -LIMIT, max: LIMIT, ...more })
+    const out: Row[] = k.fields.filter(f => !f.layout || f.layout === layout).map(f =>
+      ({ kind: 'choice', id: f.id, label: f.label, value: i.fields[f.id], options: f.options, can: k.edit, set: v => setField(k, i, f.id, v) }))
+    out.push(num('x', 'Right of home', i.pos[0], YES, v => (i.pos[0] = v)))
+    out.push(num('z', 'Out from home', 0 - i.pos[2], YES, v => (i.pos[2] = 0 - v)))
+    out.push(num('y', 'Height', i.pos[1], k.height, v => (i.pos[1] = v)))
+    if (k.turn.ok) out.push(num('rot', 'Turn', i.rot, YES, v => (i.rot = v), { unit: '°', step: 5, min: -3600, max: 3600 }))
+    if (k.scale.ok) ['Size, across', 'Size, up', 'Size, deep'].forEach((label, n) =>
+      out.push(num('s' + n, label, i.scale[n], YES, v => (i.scale[n] = v), { unit: '×', step: 0.1, min: 0.01, max: 100 })))
+    out.push({ kind: 'text', id: 'away', label: 'Distance from home', value: away(i.pos) })
+    return out
+  })
+
+  async function save(): Promise<boolean> {
+    if (busy) return false
+    busy = true; err = ''; note = ''
+    const k = kind, at = place
+    try {
+      const out: Record<string, ParkDraft[]> = {}
+      for (const x of park.kinds) if (changesOf(x)) out[x.id] = drafts[x.id].map(({ from, pos, rot, scale, fields }) => ({ from, pos, rot, scale, fields }))
+      onpark(await api.savePark(stadium.id, park.stamp, out))
+      selected = k && at >= 0 ? `${k.id}:${at}` : null
+      await app.edited()
+      note = 'Saved.'
+      return true
+    } catch (e: any) { err = e.message; return false } finally { busy = false }
+  }
+  function cancel() {
+    drafts = start(park)
+    if (selected && !find(selected)) selected = null
+    err = ''; note = ''
+  }
+  async function restore(ids: string[]) {
+    if (busy) return
+    busy = true; err = ''; note = ''
+    try {
+      onpark(await api.restorePark(stadium.id, ids))
+      await app.edited()
+      note = 'Restored.'
+    } catch (e: any) { err = e.message } finally { busy = false }
+  }
+  onMount(() => register({ count: () => count, save, discard: cancel }))
+
+  function key(e: KeyboardEvent) {
+    if (e.key === 'Escape') select(null)
+    if (e.key === 'Delete' && kind && item && canDelete(kind).ok) remove(kind, item)
+  }
+
+  const LAYERS: [keyof Layers, string, string][] = [
+    ['field', 'Park', "The park's own model"],
+    ['scenery', 'Scenery', 'Props that always stand in one place: boats, waves, signs'],
+    ['ground', 'Walls and ground', 'What a ball hits, coloured by what it is'],
+    ['foul', 'Foul ground', 'The ground and walls that the park marks as foul'],
+    ['points', 'Bases and fielders', 'The bases, the mound and where the fielders start'],
+  ]
+  const shownLegend = $derived(legend.filter(l => l.tag & 0x80 ? layers.foul : layers.ground))
+</script>
+
+<div class="tools">
+  {#each LAYERS as [id, label, help]}<label title={help}><input type="checkbox" bind:checked={layers[id]}> {label}</label>{/each}
+  <span class="sep"></span>
+  <label><input type="checkbox" bind:checked={animate}> Animated</label>
+  <label title="a soft light and a headlight on the camera; off shows the game's own shading alone"><input type="checkbox" bind:checked={lit}> Lighting</label>
+  {#if park.layouts.length}
+    <label>Set for <select bind:value={layout}>{#each park.layouts as [id, name]}<option value={id}>{name}</option>{/each}</select></label>
+  {/if}
+</div>
+{#if shownLegend.length}<div class="legend">{#each shownLegend as l}<span title="{l.n} triangles"><i style="background:{l.css}"></i>{names[String(l.tag)] ?? `surface ${l.tag & 0x7f}`}</span>{/each}</div>{/if}
+
+<!-- in two rows, so that the park stays where it is when a selection changes the second -->
+<div class="actions"><ActionBar actions={adds} /><ActionBar {actions} /></div>
+
+<div class="editor">
+  <div class="side list"><PartList {groups} {selected} onselect={id => select(id, true)} ontoggle={g => (hidden[g] = !hidden[g])} /></div>
+  <div class="middle">
+    <ParkScene bind:this={view} bind:legend bind:names {entry} {items} {scenery} points={park.points} {layers} {selected} {animate} {lit}
+      mode={kind?.edit.ok ? mode : null} height={!!kind?.height.ok} turn={!!kind?.turn.ok}
+      onselect={id => select(id)} onkey={key}
+      onmove={(id, pos, rot) => { const i = find(id); if (i) { i.pos = pos; i.rot = rot } }} />
+    <div class="over">
+      {#if item && kind}
+        {#if kind.edit.ok}
+          <button class="chip" class:on={mode === 'move'} onclick={() => (mode = 'move')}>Move</button>
+          {#if kind.turn.ok}<button class="chip" class:on={mode === 'turn'} onclick={() => (mode = 'turn')}>Turn</button>{/if}
+        {/if}
+        <button class="chip" onclick={() => view?.look(item!.id)}>Look at it</button>
+      {/if}
+      <span class="push"></span>
+      <button class="chip" onclick={() => view?.above()}>From above</button>
+      <button class="chip" onclick={() => view?.reset()}>From home</button>
+    </div>
+  </div>
+  <div class="side">
+    {#if kind && item}
+      <Inspector title={kind.names.length ? nameOf(kind, item, place) : `${kind.name} ${place + 1}`} help={kind.help} {rows} />
+      {#if !kind.height.ok}<p class="dim small">{kind.height.why}</p>{/if}
+    {:else}
+      {#if !editable.ok}<p class="small">{editable.why}</p>{/if}
+      <p class="dim small">Click something in the park or in the list to {editable.ok ? 'move it or change it' : 'see where it is'}.</p>
+      <p class="dim small">Drag to turn the view, right-drag to shift it, wheel to zoom. W, A, S, D fly, Q and E go down and up.</p>
+    {/if}
+  </div>
+</div>
+
+<div class="savebar" role="status">
+  {#if count}
+    <span>{count} edit{count === 1 ? '' : 's'} not saved</span>
+    <button class="primary" onclick={save} disabled={busy}>Save</button>
+    <button onclick={cancel} disabled={busy}>Cancel</button>
+  {/if}
+  {#if err}<span class="warn">{err}</span>{:else if note}<span class="dim">{note}</span>{/if}
+</div>
+
+<style>
+  .tools { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; margin-bottom: 8px; font-size: 13px; }
+  .tools select { padding: 3px 6px; }
+  .sep { width: 1px; height: 16px; background: var(--line); }
+  .actions { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
+  .legend { display: flex; gap: 4px 12px; flex-wrap: wrap; font-size: 11px; color: var(--dim); margin-bottom: 8px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+  .editor { display: grid; grid-template-columns: 235px minmax(0, 1fr) 250px; height: max(430px, 100vh - 450px); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; background: var(--panel); }
+  .side { min-width: 0; min-height: 0; overflow-y: auto; padding: 10px 12px; }
+  .side.list { padding: 4px; overflow: hidden; }
+  .middle { position: relative; min-width: 0; border: solid var(--line); border-width: 0 1px; }
+  .over { position: absolute; inset: 8px 8px auto 8px; display: flex; gap: 6px; flex-wrap: wrap; pointer-events: none; }
+  .over .chip { pointer-events: auto; opacity: .92; }
+  .push { flex: 1; }
+  .savebar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 8px; min-height: 34px; }
+  @media (max-width: 900px) {
+    .editor { grid-template-columns: 170px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; height: 84vh; }
+    .side:last-child { grid-column: 1 / -1; border-top: 1px solid var(--line); max-height: 220px; }
+    .middle { border-right: 0; }
+  }
+</style>

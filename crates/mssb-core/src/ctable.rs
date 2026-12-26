@@ -50,6 +50,9 @@ impl Literal {
 /// and the name to write for it if it has one.
 pub type NewNumber = (usize, f64, (bool, bool), Option<String>);
 
+/// A row to write after the last one: the first cell of each is that of the row.
+pub type NewRow = Vec<NewNumber>;
+
 /// What stands at an element's place.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Cell {
@@ -526,15 +529,92 @@ impl Source {
         Ok(out)
     }
 
-    /// The text with the given cells changed. Strings are the bytes their cells are to hold.
+    /// Where each row of a table is, when it is written as a list of lists.
+    fn rows(&self, name: &str) -> Result<Vec<Range<usize>>> {
+        let Some(&(_, _, at)) = self.defs.get(name) else {
+            bail!("{name} is not defined in this file");
+        };
+        let skip = |mut i: usize, also: u8| {
+            while self
+                .code
+                .get(i)
+                .is_some_and(|c| c.is_ascii_whitespace() || *c == also)
+            {
+                i += 1;
+            }
+            i
+        };
+        let mut i = skip(at, b' ');
+        if self.code.get(i) != Some(&b'{') {
+            bail!("the table isn't written as a list");
+        }
+        let mut out = Vec::new();
+        loop {
+            i = skip(i + usize::from(out.is_empty()), b',');
+            if self.code.get(i) == Some(&b'}') {
+                return Ok(out);
+            }
+            let (row, end) = node(&self.code, i)?;
+            if matches!(row, Node::Leaf(_)) {
+                bail!("the table's rows aren't written as lists");
+            }
+            out.push(i..end);
+            i = end;
+        }
+    }
+
+    /// The new rows as text, and where it goes. Each is written like the last row there is.
+    fn new_rows(
+        &self,
+        name: &str,
+        cells: &[Cell],
+        rows: &[NewRow],
+    ) -> Result<(Range<usize>, String)> {
+        let written = self.rows(name)?;
+        let Some(last) = written.last() else {
+            bail!("{name} has no row to go by");
+        };
+        let between = match written.len().checked_sub(2) {
+            Some(n) => written[n].end..last.start,
+            None => 0..0,
+        };
+        let plain = |c: &u8| c.is_ascii_whitespace() || *c == b',';
+        let between = match std::str::from_utf8(&self.code[between]) {
+            Ok(t) if t.contains(',') && t.bytes().all(|c| plain(&c)) => t,
+            _ => ",\n    ",
+        };
+        let mut out = String::new();
+        for row in rows {
+            let first = (written.len() - 1) * row.len();
+            let mut text = self.text[last.clone()].to_string();
+            for (i, v, kind, word) in row.iter().rev() {
+                let old = match cells.get(first + i % row.len()) {
+                    Some(Cell::Number(l) | Cell::Name(l)) if last.start <= l.at.start => l,
+                    _ => bail!("the last row of {name} isn't written as plain numbers"),
+                };
+                let new = word.clone().unwrap_or_else(|| old.with(*v, *kind));
+                text.replace_range(old.at.start - last.start..old.at.end - last.start, &new);
+            }
+            out.push_str(between);
+            out.push_str(&text);
+        }
+        Ok((last.end..last.end, out))
+    }
+
+    /// The text with the given cells changed, and with `rows` after the last row it has.
+    /// Strings are the bytes their cells are to hold.
     pub fn write_cells(
         &self,
         name: &str,
         cells: &[Cell],
         numbers: &[NewNumber],
         texts: &[(usize, Vec<u8>)],
+        rows: &[NewRow],
     ) -> Result<String> {
         let mut edits = Vec::new();
+        if !rows.is_empty() {
+            edits.push(self.new_rows(name, cells, rows)?);
+        }
         for (i, v, kind, word) in numbers {
             match cells.get(*i) {
                 Some(Cell::Number(l) | Cell::Name(l)) => {
@@ -616,7 +696,7 @@ mod tests {
             changes: &[(usize, f64)],
         ) -> Result<String> {
             let v: Vec<_> = changes.iter().map(|&(i, v)| (i, v, kind, None)).collect();
-            self.write_cells(name, &self.read(name, dims)?, &v, &[])
+            self.write_cells(name, &self.read(name, dims)?, &v, &[], &[])
         }
 
         fn write_text(
@@ -625,7 +705,7 @@ mod tests {
             dims: &[usize],
             changes: &[(usize, Vec<u8>)],
         ) -> Result<String> {
-            self.write_cells(name, &self.read(name, dims)?, &[], changes)
+            self.write_cells(name, &self.read(name, dims)?, &[], changes, &[])
         }
     }
 
@@ -684,6 +764,7 @@ mod tests {
                 &cells,
                 &[(6, 7.5, (true, true), None)],
                 &[(3, b"xy\0".to_vec())],
+                &[],
             )
             .unwrap();
         assert!(out.contains("{ 1, { 2, 3 }, \"xy\", MODE_A },\n    { 4, 7.5f, 6, \"c\" }"));
@@ -901,7 +982,7 @@ char letters[2] = {'a', 'b'};
 
         let write = |v: &[(usize, f64, (bool, bool))]| {
             let v: Vec<_> = v.iter().map(|&(i, v, kind)| (i, v, kind, None)).collect();
-            src.write_cells("a", &cells, &v, &[])
+            src.write_cells("a", &cells, &v, &[], &[])
         };
         assert_eq!(
             write(&[(0, 9.0, (false, false))]).unwrap(),
@@ -912,6 +993,27 @@ char letters[2] = {'a', 'b'};
             write(&[(1, 1.5, (true, true)), (4, 8.0, (false, false))]).unwrap(),
             text.replace("AT(US_JP(5, 3), 7)", "{US_JP(5, 3), {1.5f, 0.0f}, 0xFF, 8}")
         );
+    }
+
+    #[test]
+    fn rows_are_added_after_the_last_one() {
+        let names = crate::cnames::Constants::scan("enum { RED, GREEN = 7 };\n").names();
+        let text = "R a[4] = {\n    { { 1.0f, 2.0f }, RED, 1 },\n    { { 3.0f, 4.0f }, GREEN, 0x02 }, // two\n};\n";
+        let value = || Shape::Value { text: false };
+        let shape = Shape::List(vec![Shape::List(vec![value(), value()]), value(), value()]);
+        let src = Source::new(text.into(), 3, &Default::default(), &names.into());
+        let cells = src.read_records("a", &[4], &shape).unwrap();
+        let (f, n) = ((true, true), (false, false));
+        let row = vec![
+            (8, 5.0, f, None),
+            (9, -6.5, f, None),
+            (10, 0.0, n, Some("RED".to_string())),
+            (11, 3.0, n, None),
+        ];
+        let first = [(0, 9.0, f, None)];
+        let out = src.write_cells("a", &cells, &first, &[], &[row]).unwrap();
+        let want = "R a[4] = {\n    { { 9.0f, 2.0f }, RED, 1 },\n    { { 3.0f, 4.0f }, GREEN, 0x02 },\n    { { 5.0f, -6.5f }, RED, 0x03 }, // two\n};\n";
+        assert_eq!(out, want);
     }
 
     #[test]
@@ -934,10 +1036,10 @@ char letters[2] = {'a', 'b'};
             (3, 12.0, int, None),
         ];
         assert_eq!(
-            src.write_cells("a", &cells, &new, &[]).unwrap(),
+            src.write_cells("a", &cells, &new, &[], &[]).unwrap(),
             "s16 a[4] = { BLUE, GREEN, PURPLE, 12 };\n"
         );
         let unknown = [(2, 1.0, int, None)];
-        assert!(src.write_cells("a", &cells, &unknown, &[]).is_err());
+        assert!(src.write_cells("a", &cells, &unknown, &[], &[]).is_err());
     }
 }

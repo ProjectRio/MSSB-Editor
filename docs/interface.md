@@ -117,30 +117,54 @@ A park with several skeletons pairs its actors with its GeoPalettes in order: th
 then the sky's. Two field packs (Wario Palace, Toy Field) are GeoPalettes with a version word
 of 0.
 
-### Objects
+### What stands in the park
 
-Each park's prop pack (game.rel's `StadiumPropFiles` table) is drawn into the scene one model
-at a time, rigged, each looping its own animation (the *animated* toggle):
+The list on the left has what the game places in the park: Thwomps, trees, blocks, barrel
+cannons, Toy Field's panels. Click one there or in the park to select it. Then drag its
+arrows to move it, press *Turn* to turn it, or type the numbers on the right. The buttons
+above the park add, duplicate and delete. *Replace model* opens the file with the model.
 
-- Scenery that the pack's actors place themselves: waves, river, smoke.
-- Props wherever game.rel's placement tables stand a copy
-  (`crates/mssb-core/src/placement.rs`): Mario Stadium's five palms, Bowser Castle's six
-  Thwomps and star panels, Wario Palace's Chain Chomps, sandstorms, bench plants and sand
-  stars. Mario Stadium's day and night makes of the boat and palm follow the shown file's sky.
+Nothing is written until *Save*, and *Undo* takes a save back in one step. *Restore* puts
+back the original game's.
 
-Props the game only moves from code have no resting place and are left out of the scene:
-Piranha Plants, Peach's blocks, barrels, the Klaptrap, Toy Field's panels. Picking the pack
-shows every object on its own, with only that object's animations on offer. A bank belongs to
-the model whose skeleton it moves, and the backend drops a bank asked for on any other. The
+| Park | Things | How many |
+|---|---|---|
+| Mario Stadium | palm trees | 0 to 10 |
+| Bowser Castle | Thwomps, fireballs, star panels | 0 to 10 of each |
+| Wario Palace | sandstorms | 0 to 5 |
+| Wario Palace | sand stars | 0 to 3 |
+| Wario Palace | trees | 0 to 10 |
+| Wario Palace | Chain Chomps | 2, one on each side |
+| Yoshi Park | Piranha Plants | 0 to 10 |
+| Peach's Garden | blocks | 0 to 20 |
+| DK Jungle | Klaptraps, with the area each walks in | 0 to 3 |
+| DK Jungle | barrel cannons | 2 |
+| Toy Field | ground panels, a set for each number of players | 7 to 14 |
+| Toy Field | wall panels, letters | 7 |
+
+The limits come from the game's code. Going past one takes a code mod, and the page says so.
+
+The game keeps these in tables of game.rel, with a row that ends each list. The page writes
+those tables (`crates/mssb-core/src/park_parts.rs`, `/api/stadiums/<n>/parts`), in an
+extracted disc or in a decomp folder's source. Moving a Klaptrap moves its area too, and
+moving a Chain Chomp moves the end of its chain. The wooden post is part of the park's model.
+
+*Scenery* shows the props that the park's prop pack places itself: waves, boats, signs.
+Mario Stadium's boat and palms have a day and a night make, which follow the shown file's
+sky. Picking the pack shows every prop on its own, with only its animations on offer. The
 props' banks use animType 0x2B (scale + rotation + translation, see
 `crates/mssb-core/src/anim.rs`).
 
+A game whose tables the editor doesn't know, such as the demos, has the plain 3D view. It
+finds what stands in the park by its bytes (`crates/mssb-core/src/placement.rs`).
+
 ### Walls and ground
 
-*Collision* above the model draws the walls and ground as see-through panels coloured by
-surface, with a legend. It is off until asked for. To replace them, see
-[Replacing walls and ground](models.md#replacing-walls-and-ground). How they are stored is in
-[File formats](formats.md#collision).
+*Walls and ground* above the park draws what a ball hits as see-through panels coloured by
+surface, with a legend. *Foul ground* draws the part that the park marks as foul. *Bases and
+fielders* shows the bases, the mound and where the fielders start. To replace the walls and
+ground, see [Replacing walls and ground](models.md#replacing-walls-and-ground). How they are
+stored is in [File formats](formats.md#collision).
 
 ## The Data view
 

@@ -65,6 +65,7 @@ pub mod music;
 pub mod musyx;
 pub mod names;
 pub mod park_collision;
+pub mod park_parts;
 pub mod park_size;
 pub mod placement;
 pub mod places;
