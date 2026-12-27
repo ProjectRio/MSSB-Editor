@@ -63,13 +63,13 @@
   let problems = $state.raw<FenceProblem[]>([])
   let fenceShown = $state(true)
   const startFence = (f: Fence): FenceDraft => ({ stamp: f.stamp, picture: f.picture, points: f.points.map(p => ({ out: p.out, lift: p.lift })), surfaces: f.stretches.map(s => s.surface) })
-  let reads = 0
+  let reads = 0, fenceRead = $state(false)
   async function readFence() {
     const my = ++reads
     const f = await api.fence(stadium.id).catch(() => null)
     if (my !== reads) return
     if (f && f.stamp !== bent.stamp) bent = startFence(f)   // else a save was refused, and the edits stay
-    fence = f
+    fence = f; fenceRead = true
   }
   $effect(() => { void app.undos; void stadium.id; untrack(readFence) })
   /** The fence, when the file that is shown has it. */
@@ -144,7 +144,8 @@
   const pointMoved = (f: Fence, n: number) => f.points[n].out !== bent.points[n].out || f.points[n].lift !== bent.points[n].lift
   const fenceGroups = $derived.by<ListGroup[]>(() => {
     const f = here
-    if (!f) return []
+    // its place in the list is there from the start, so that nothing moves when it is read
+    if (!f) return fenceRead ? [] : [{ id: 'fence', name: 'The fence', closed: true, count: 'loading…', items: [], shown: fenceShown }]
     const item = (id: string, note: string, edited: boolean) => ({ id, name: fenceName(f, id), note, mark: edited ? 'edited' as const : undefined })
     return [{
       id: 'fence', name: 'The fence', closed: true, shown: fenceShown, changed: f.changed, items: [
