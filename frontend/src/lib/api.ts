@@ -116,6 +116,8 @@ export interface Fence {
   edit: Can; stamp: string; points: FencePoint[]; stretches: FenceStretch[]
   corners: { angle: number; far: number; top: number; mix: [number, number, number] }[]
   picture: boolean; changed: boolean; files: number[]; others: number; kinds: [number, string, string][]
+  copy_of: string | null       // the park that this one was replaced with
+  slot: number[][] | null      // the fence the game has in this place, when another one is there: directions and distances
 }
 export interface FenceDraft { stamp: string; points: FenceMove[]; surfaces: (number | null)[]; picture: boolean }
 export interface FenceProblem { text: string; at: number[] | null; picture: boolean }
@@ -294,6 +296,8 @@ export const api = {
   fence: (id: number) => j<Fence>(`/api/stadiums/${id}/fence`),
   checkFence: (id: number, d: FenceDraft) => j<{ problems: FenceProblem[] }>(`/api/stadiums/${id}/fence/check`, send(d)),
   restoreFence: (id: number) => j<Fence>(`/api/stadiums/${id}/fence/restore`, { method: 'POST' }),
+  copyPark: (id: number, from: number) => j<{ ok: boolean }>(`/api/stadiums/${id}/copy`, send({ from })),
+  restoreCopy: (id: number) => j<{ ok: boolean }>(`/api/stadiums/${id}/copy/restore`, { method: 'POST' }),
   restorePark: (id: number, kinds: string[]) => j<Park>(`/api/stadiums/${id}/parts/restore`, send({ kinds })),
 }
 

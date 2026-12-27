@@ -70,6 +70,9 @@ uses, so the five Toads are one entry with five colours. Each character shows:
 - the voice group, with a play button and WAV download per clip
 - every file the tables tie to the character
 
+**Replace with a copy of…** puts another character in its place, see
+[Cloning a character](editing.md#cloning-a-character).
+
 *Download everything* writes the model as glTF and COLLADA with all animations, as OBJ, the
 textures per colour and the voice clips under `extracted/characters/<name>/`.
 
@@ -212,6 +215,38 @@ mod.
 
 The code is `crates/mssb-core/src/fence.rs` and `bend.rs`, and `/api/stadiums/<n>/fence`. The
 page bends the park while you drag with the same sum (`frontend/src/lib/fence.ts`).
+
+### A copy of another park
+
+**Replace with a copy of…** puts one of the other parks in this one's place. The copy is
+independent: changing it leaves the park it came from as it is. It takes that park as it is
+now, with the changes you made to it.
+
+| Comes with the copy | Stays |
+|---|---|
+| the model, the sky and the textures | what stands in the park and how it behaves, also props such as Bowser Castle's lava |
+| the walls and the ground | sounds and music |
+| the light, the fog and the sun | the name and the menu picture |
+| how the ball bounces, where the dugout is, footprints | |
+
+- Only the file for matches is replaced. A minigame or practice version that has a file of its
+  own stays. The ball's bounce, the dugout and the footprints have one setting for all of them,
+  so those change there too.
+- The page lists the things that stood in the field and are now behind the fence, or the other
+  way round. **Move them to where they fit** puts them on the right side, as edits to save. It
+  compares places with the fence only, so look at the park too: a thing can still stand in
+  something that is part of the copy's model.
+- The fence of a copy moves like the park's own. *Restore the fence* gives the fence of the
+  park that was copied.
+- One Undo takes the copy back. **Restore** with the park's name does the same later. It puts
+  back the park's own file for matches and the original light, fog, sun, bounce, dugout and
+  footprints.
+- Toy Field can't be copied or replaced, because its panels belong to the game's code.
+
+The game draws the crowd of Mario Stadium and Peach's Garden into the park's textures 2 to 5
+and shows them through 8 to 10, and the lightning of Bowser Castle swaps texture 2 for 3. In
+those three places a copy gets spare textures there, and its own move up. The code is
+`crates/mssb-core/src/park_copy.rs`, and `/api/stadiums/<n>/copy`.
 
 ### Walls and ground
 

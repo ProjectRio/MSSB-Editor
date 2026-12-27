@@ -175,8 +175,13 @@ pub struct Fence {
     pub stretches: Vec<Stretch>,
     pub corners: Vec<Bent>,
     pub picture: bool,
-    /// whether it differs from the original
+    /// whether it differs from the original, or from the park that it is a copy of
     pub changed: bool,
+    /// the park that this one was replaced with
+    pub copy_of: Option<&'static str>,
+    /// The corners of the fence that the game has in this place, as directions and distances,
+    /// when another one is there: what stands in the park was placed for it.
+    pub slot: Option<Vec<[f64; 2]>>,
     /// The files that have this fence, which change together.
     pub files: Vec<u64>,
     /// How many of the park's files have a fence of their own, or none.
@@ -734,9 +739,12 @@ fn rounded(v: f64) -> f64 {
 /// A park's fence in all of its files.
 struct Now {
     shape: Shape,
-    /// Whether the shape is of the file before any edit. It is of the file as it is now when
-    /// the collision was replaced with another.
-    original: bool,
+    /// The file before any edit, which the shape is of. It is another park's when this one was
+    /// replaced with a copy. None when the collision is of neither, and the shape is of the file
+    /// as it is now.
+    original: Option<Entry>,
+    /// the park that this is a copy of
+    copy_of: Option<usize>,
     by: Vec<Moved>,
     picture: bool,
     /// the collision as it is
@@ -806,19 +814,28 @@ impl Now {
         let id = files.first().context("this park has no file")?.entry;
         let e = st.get(&id.to_string())?;
         let section = collision_of(st, e)?;
-        let was = st.as_it_was(e)?;
-        let from_original = || -> Result<Option<(Shape, Vec<Moved>)>> {
+        // its own original, then those of the parks it can be a copy of
+        let from_original = |park: usize| -> Result<Option<(Shape, Vec<Moved>, Entry)>> {
+            let files = &stadiums::detail(st, park)?.files;
+            let id = files.first().context("this park has no file")?.entry;
+            let was = st.as_it_was(st.get(&id.to_string())?)?;
+            if collision_of(st, &was)?.len() != section.len() {
+                return Ok(None);
+            }
             let s = Shape::read(st, &was)?;
-            Ok(read_back(&s, &section)?.map(|by| (s, by)))
+            Ok(read_back(&s, &section)?.map(|by| (s, by, was)))
         };
-        let (shape, by, original) = match from_original().ok().flatten() {
-            Some((s, by)) => (s, by, true),
+        let parks = std::iter::once(sid).chain((0..stadiums::NAMES.len()).filter(|p| *p != sid));
+        let mut found = parks.filter_map(|p| Some((p, from_original(p).ok().flatten()?)));
+        let (shape, by, original, copy_of) = match found.next() {
+            Some((p, (s, by, was))) => (s, by, Some(was), (p != sid).then_some(p)),
             None => {
                 let s = Shape::read(st, e)?;
                 let by = vec![Moved::default(); s.handles.len()];
-                (s, by, false)
+                (s, by, None, None)
             }
         };
+        let was = original.as_ref().unwrap_or(e);
         let moves = shape.moves(&by);
         let bend = Bend {
             ring: &shape.ring,
@@ -828,10 +845,11 @@ impl Now {
         let still = !bend.is_nothing()
             && same_points(
                 &palette_of(st, e, model_of(st, e)?)?,
-                &palette_of(st, &was, model_of(st, &was)?)?,
+                &palette_of(st, was, model_of(st, was)?)?,
             );
         let mut same = vec![id];
-        for f in files[1..].iter().filter(|_| original) {
+        let own = original.is_some() && copy_of.is_none();
+        for f in files[1..].iter().filter(|_| own) {
             let e = st.get(&f.entry.to_string())?;
             let own = collision_of(st, e)?;
             let was = collision_of(st, &st.as_it_was(e)?)?;
@@ -847,11 +865,17 @@ impl Now {
             others: files.len() - same.len(),
             shape,
             original,
+            copy_of,
             by,
             picture: !still,
             section,
             files: same,
         })
+    }
+
+    /// Whether it is this park's own fence, moved or not.
+    fn own(&self) -> bool {
+        self.original.is_some() && self.copy_of.is_none()
     }
 
     fn stamp(&self) -> String {
@@ -967,6 +991,14 @@ pub fn fence(st: &Store, sid: usize) -> Result<Fence> {
         mix: *m,
     });
     let moved = now.by.iter().any(|m| *m != Moved::default());
+    let slot = match now.own() {
+        true => None,
+        false => {
+            let e = st.as_it_was(st.get(&now.files[0].to_string())?)?;
+            let ring = ring_of(&Park::read(&collision_of(st, &e)?)?);
+            ring.map(|r| r.corners.iter().map(|c| [c.angle, c.far]).collect())
+        }
+    };
     Ok(Fence {
         edit: match view_only {
             true => Can::no(
@@ -980,7 +1012,9 @@ pub fn fence(st: &Store, sid: usize) -> Result<Fence> {
         stretches: stretches.collect(),
         corners: corners.collect(),
         picture: now.picture,
-        changed: now.original && (moved || surfaces != was),
+        changed: now.original.is_some() && (moved || surfaces != was),
+        copy_of: now.copy_of.map(|p| stadiums::NAMES[p]),
+        slot,
         others: now.others,
         files: now.files.clone(),
         kinds: KINDS.to_vec(),
@@ -999,9 +1033,10 @@ pub fn made(st: &Store, sid: usize, d: &Draft) -> Result<Vec<(u64, Option<Vec<u8
     let mut out = Vec::new();
     for &id in &now.files {
         let e = st.get(&id.to_string())?;
-        let base = match now.original {
-            true => st.as_it_was(e)?,
-            false => e.clone(),
+        let base = match (&now.original, now.copy_of) {
+            (Some(was), Some(_)) => was.clone(),
+            (Some(_), None) => st.as_it_was(e)?,
+            (None, _) => e.clone(),
         };
         let info = st.info(e)?;
         let mut changed = HashMap::new();
@@ -1055,7 +1090,7 @@ pub fn made(st: &Store, sid: usize, d: &Draft) -> Result<Vec<(u64, Option<Vec<u8
                 o.bounds = b.bounds;
             }
             // the original's own bytes, when it is that again
-            let bytes = match same && now.original {
+            let bytes = match same && now.own() {
                 true => section_of(st, &base, is.section)?,
                 false => is.palette.write()?,
             };
@@ -1066,7 +1101,7 @@ pub fn made(st: &Store, sid: usize, d: &Draft) -> Result<Vec<(u64, Option<Vec<u8
             // the rebuilt file can have padding after its last section
             let first = st.data(&base)?;
             let rest = data.strip_prefix(first.as_slice());
-            let original = now.original && rest.is_some_and(|r| r.iter().all(|b| *b == 0));
+            let original = now.own() && rest.is_some_and(|r| r.iter().all(|b| *b == 0));
             out.push((id, (!original).then_some(data)));
         }
     }
@@ -1076,7 +1111,7 @@ pub fn made(st: &Store, sid: usize, d: &Draft) -> Result<Vec<(u64, Option<Vec<u8
 /// A draft with the fence as it was in the original game.
 pub fn original(st: &Store, sid: usize) -> Result<Draft> {
     let now = Now::read(st, sid)?;
-    if !now.original {
+    if now.original.is_none() {
         return edit_error(
             "This park's walls and ground were replaced. Restore its file to get the original \
              fence back.",

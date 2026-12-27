@@ -1,9 +1,10 @@
 <script lang="ts">
   // The roster: a gallery of the game's characters, and one character's page with its
-  // 3D view, voice, stats, files and slot cloning, all on one scrolling page.
+  // 3D view, voice, stats and files, all on one scrolling page.
   import { api, urls, kb, KIND_LABEL, type EntryDetail, type RosterDetail, type RosterFile, type SlotInfo } from './api'
   import { app } from './state.svelte'
   import { to, router } from './router.svelte'
+  import CopyDialog, { type Pick } from './CopyDialog.svelte'
   import ModelViewer from './ModelViewer.svelte'
   import ReplaceAnimation from './ReplaceAnimation.svelte'
   import Thumb from './Thumb.svelte'
@@ -70,7 +71,7 @@
     undos = app.undos
     voiceNote = null
     if (openId !== null && !Number.isNaN(openId)) load(openId, false)
-    if (showClone) loadSlots()
+    loadSlots()
     const t = texId
     if (t !== null) api.entry(t).then(x => { if (t === texId) texDetail = x }).catch(() => {})
   })
@@ -169,35 +170,37 @@
     catch (e: any) { exportMsg = e.message } finally { exporting = false }
   }
 
-  // slot cloning, folded away at the end of the page
-  let showClone = $state(false)
+  // another character in this one's place
   let slots = $state<SlotInfo[]>([])
-  let editable = $state(false)
-  let source = $state(2)
-  let target = $state(1)
+  let canClone = $state(false)
+  let picking = $state(false)
+  let target = $state(0)           // the slot that is replaced: one of this character's colours
   let copy = $state(true)
   let busy = $state(false)
   let msg = $state('')
-  let ok = $state(false)
-  async function loadSlots() { try { const r = await api.characters(); slots = r.slots; editable = r.editable } catch (e: any) { msg = e.message } }
-  $effect(() => { if (showClone) loadSlots() })
+  async function loadSlots() { try { const r = await api.characters(); slots = r.slots; canClone = r.editable } catch { canClone = false } }
+  $effect(() => { app.game; loadSlots() })
+  const slotOf = (n: number) => slots.find(s => s.slot === n)
+  const own = $derived(d ? d.variants.flatMap(v => slotOf(v.slot) ?? []) : [])
+  const copies = $derived(own.filter(s => s.clone_of !== null))
+  const picks = $derived<Pick[]>(slots.filter(s => s.slot !== target).map(s => {
+    const c = app.roster.find(c => c.slots.some(x => x.slot === s.slot))
+    return { id: s.slot, name: s.name, note: s.clone_of_name ? `a copy of ${s.clone_of_name}` : undefined, model: c && characterShot(c, s.slot), tex: c?.thumb }
+  }))
+  const whyNot = $derived(canClone ? own.length && copies.length === own.length ? 'It is a copy already. Restore it first.' : ''
+    : app.game?.layout === 'decomp' ? "In a code mod, change the character tables in the source instead" : 'Extract the game to change it')
+  function pickCopy() {
+    target = own.find(s => s.clone_of === null)?.slot ?? 0
+    msg = ''; picking = true
+  }
   async function reread() {
     await app.cloned(); await loadSlots()
     if (openId !== null) await load(openId, true)
   }
-  async function clone() {
-    busy = true; msg = 'cloning… (copying the character files takes a few seconds)'; ok = false
-    try {
-      const r = await api.cloneCharacter(source, target, copy)
-      msg = `${r.target_name} now plays as ${r.source_name}: ${r.copied} files copied, ${r.shared} descriptors shared.`
-      ok = true; await reread()
-    } catch (e: any) { msg = e.message } finally { busy = false }
-  }
   async function restore(slot: number) {
-    busy = true; msg = 'restoring…'; ok = false
-    try { await api.restoreCharacter(slot); msg = `Slot ${slot} restored.`; ok = true; await reread() } catch (e: any) { msg = e.message } finally { busy = false }
+    busy = true; msg = ''
+    try { await api.restoreCharacter(slot); await reread() } catch (e: any) { msg = e.message } finally { busy = false }
   }
-  const cloned = $derived(slots.filter(s => s.clone_of !== null))
   // the page is long: links to its parts, which stay at the top while it scrolls
   let page: HTMLDivElement | undefined = $state()
   const parts = $derived(!d ? [] : ['3D view', ...(model ? ['Textures'] : []), ...(d.sounds?.samples.length ? ['Voice'] : []),
@@ -239,9 +242,12 @@
       <div class="pagehead">
         <div>
           <h1>{d.name}</h1>
-          <div class="dim small">character {d.id + 1} of 32 · roster slot {d.slot}{#if d.variants.length > 1} · {d.variants.length} colours{/if}</div>
+          <div class="dim small">character {d.id + 1} of 32 · roster slot {d.slot}{#if d.variants.length > 1}{' · '}{d.variants.length} colours{/if}{#each copies as s (s.slot)}{' · '}{own.length > 1 ? `${s.name} is ` : ''}a copy of {s.clone_of_name}{/each}</div>
         </div>
         <div class="row">
+          <button onclick={pickCopy} disabled={!!whyNot || busy || !own.length} title={whyNot || 'Puts another character in this place'}>Replace with a copy of…</button>
+          {#each copies as s (s.slot)}<button onclick={() => restore(s.slot)} disabled={busy} title="Puts the original character back">Restore {s.name}</button>{/each}
+          {#if msg}<span class="warn small">{msg}</span>{/if}
           <button onclick={() => exportAll('models,textures,sounds')} disabled={exporting} title="Writes the model (glb and dae with every animation, obj), textures, colour variants and voice clips into the extracted folder">Download everything</button>
           <button onclick={() => exportAll('dolphin')} disabled={exporting} title="Writes every texture of this character with Dolphin's dump names into extracted/dolphin, in a folder named after the game's ID that you can drop into Dolphin's Load/Textures">Dolphin texture pack</button>
           {#if exportMsg}<span class="dim small">{exportMsg}</span>{/if}
@@ -368,32 +374,19 @@
           <button onclick={() => exportAll('textures')} disabled={exporting}>Export textures as PNG</button>
         </div>
       </section>
-
-      <details class="clonebox" bind:open={showClone}>
-        <summary>Slot cloning <span class="dim">make one roster slot play as another character</span></summary>
-        <div class="card" style="margin-top:8px">
-          {#if !editable}
-            <p class="warn" style="margin:0">Editing needs an extracted game with ZZZZ.dat and aaaa.dat. Use <a href={to('settings')}>Prepare for editing</a> in Settings.</p>
-          {:else}
-            <div class="row">
-              <label>Play as <select bind:value={source} disabled={busy}>{#each slots as s}<option value={s.slot}>{s.slot} · {s.name}</option>{/each}</select></label>
-              <span class="dim">→</span>
-              <label>in slot <select bind:value={target} disabled={busy}>{#each slots as s}<option value={s.slot} disabled={s.clone_of !== null}>{s.slot} · {s.name}{s.clone_of !== null ? ' (cloned)' : ''}</option>{/each}</select></label>
-              <button class="primary" onclick={clone} disabled={busy || source === target}>Clone</button>
-              <label class="dim"><input type="checkbox" bind:checked={copy} disabled={busy}> copy the files so the clone can be retextured on its own</label>
-            </div>
-            {#if cloned.length}
-              <table style="margin-top:10px"><tbody>
-                {#each cloned as s}<tr><td>{s.slot} · {s.name}</td><td>plays as <span class="ok">{s.clone_of_name}</span> <span class="dim">({s.copy ? 'copied files' : 'shared files'})</span></td><td><button class="danger" onclick={() => restore(s.slot)} disabled={busy}>Restore</button></td></tr>{/each}
-              </tbody></table>
-            {/if}
-          {/if}
-          {#if msg}<p class={ok ? 'ok' : busy ? 'dim' : 'warn'} style="margin:10px 0 0">{msg}</p>{/if}
-        </div>
-      </details>
     {/if}
   {/if}
 </div>
+
+{#if picking && d}
+  <CopyDialog title={`Replace ${slotOf(target)?.name ?? d.name} with a copy of…`} items={picks} onclose={() => (picking = false)} onpick={async p => { await api.cloneCharacter(p.id, target, copy); await reread() }}>
+    {#snippet about(p)}
+      <p>{slotOf(target)?.name ?? d!.name} then looks and moves like {p ? p.name : 'the character you pick'}. The name, stats, voice and menu pictures stay.</p>
+      {#if own.length > 1}<label>Colour to replace <select bind:value={target}>{#each own as s (s.slot)}<option value={s.slot} disabled={s.clone_of !== null}>{s.name}{s.clone_of !== null ? ' (a copy already)' : ''}</option>{/each}</select></label><br>{/if}
+      <label><input type="checkbox" bind:checked={copy}> Copy the files, so that you can recolour it without changing the other one (hands, gloves and bat stay shared)</label>
+    {/snippet}
+  </CopyDialog>
+{/if}
 
 <style>
   .jump { position: sticky; top: 0; z-index: 5; display: flex; gap: 4px; margin: 10px 0 0; padding: 8px 0; background: var(--bg); border-bottom: 1px solid var(--line); }
@@ -411,13 +404,10 @@
   .clips { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 6px; }
   .clip { display: flex; align-items: center; gap: 8px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 5px 8px; }
   .clip.on { border-color: var(--acc); }
-  .clip .nm { flex: 1; }
   .clip > * { white-space: nowrap; flex-shrink: 0; }
+  .clip .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .play { width: 30px; height: 30px; padding: 0; border-radius: 15px; }
   .dot { display: inline-block; width: 8px; height: 8px; border-radius: 4px; background: #3fb950; margin-left: 6px; vertical-align: 1px; }
   table { width: 100%; }
   td { padding: 4px 10px; }
-  .clonebox { margin: 24px 0 16px; }
-  .clonebox summary { cursor: pointer; color: var(--dim); }
-  .clonebox summary:hover { color: var(--fg); }
 </style>

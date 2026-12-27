@@ -218,6 +218,7 @@ Values and tables
   park_parts.rs     what stands in each park and how it behaves
   fence.rs          a park's fence: its points, moving them, and what goes wrong
   bend.rs           bends a park's meshes around home plate
+  park_copy.rs      a park replaced with a copy of another
   structview.rs     guesses the shape of files nothing decodes (the Data tab)
 
 Decomp folders

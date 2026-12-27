@@ -5,7 +5,7 @@ import { freeMaterial, inFileOrder, layOver, modelLoader } from './layers'
 import { app } from './state.svelte'
 import { api, urls, type RosterEntry, type StadiumEntry } from './api'
 
-export interface Shot { entry: number; parts?: string; park?: boolean; portrait?: boolean }
+export interface Shot { entry: number; parts?: string; park?: boolean; portrait?: boolean; colour?: number }
 
 const SIZE = 192
 const LOOK = 5   // raise when the pictures should be drawn again
@@ -38,7 +38,7 @@ function free(root: THREE.Object3D) {
 
 async function draw(s: Shot): Promise<string> {
   // hands are added to one model at a time, so that needs the body's section
-  const url = s.parts ? urls.glb(s.entry, (await api.entry(s.entry)).models[0].section, undefined, s.parts) : urls.scene(s.entry)
+  const url = s.parts ? urls.glb(s.entry, (await api.entry(s.entry)).models[0].section, undefined, s.parts, s.colour) : urls.scene(s.entry)
   const root = (await modelLoader().loadAsync(url)).scene
   try {
     const box = new THREE.Box3(), one = new THREE.Box3()
@@ -88,13 +88,14 @@ async function draw(s: Shot): Promise<string> {
   } finally { free(root) }
 }
 
-export const characterShot = (c: RosterEntry): Shot | undefined => c.model_entry === null ? undefined : { entry: c.model_entry, parts: 'L_hand,R_hand', portrait: true }
+/** A character, or one of its colours when that has a slot of its own. */
+export const characterShot = (c: RosterEntry, slot = c.slot): Shot | undefined => c.model_entry === null ? undefined : { entry: c.model_entry, parts: 'L_hand,R_hand', portrait: true, colour: slot === c.slot ? undefined : slot }
 export const stadiumShot = (s: StadiumEntry): Shot | undefined => s.files.length ? { entry: s.files[0].entry, park: true } : undefined
 
 /** A picture of the model, as a data URL. Drawn one at a time, so a gallery stays responsive. */
 export function shot(s: Shot): Promise<string> {
   const changed = app.modified.includes(s.entry)
-  const key = [LOOK, app.game?.version, app.game?.setting, s.entry, s.parts ?? '', changed ? 'v' + app.version : ''].join('|')
+  const key = [LOOK, app.game?.version, app.game?.setting, s.entry, s.parts ?? '', changed ? 'v' + app.version : '', ...(s.colour === undefined ? [] : [s.colour])].join('|')
   let p = kept.get(key)
   if (!p) {
     p = (async () => {

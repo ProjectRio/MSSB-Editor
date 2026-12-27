@@ -133,8 +133,12 @@ It also suggests fewer triangles, or fewer or smaller textures.
 
 ## Cloning a character
 
-The **Characters** page, under **Slot cloning**, and `clone-character SOURCE TARGET` make one
-roster slot play as another character. The method follows DrSeil's verified recipe
+**Replace with a copy of…** on a character's page, and `clone-character SOURCE TARGET`, make
+one roster slot look and move like another character. The name, stats, voice and menu
+pictures stay. A character with more colours has a slot for each, and the dialog asks which
+one to replace. **Restore** with the slot's name puts the original back.
+
+The method follows DrSeil's verified recipe
 ([mssb-dtk, feat/character-cloning-texture-decoupling](https://github.com/DrSeil/mssb-dtk/tree/feat/character-cloning-texture-decoupling)).
 
 A clone rewrites these parts of the target slot to describe the source:
@@ -145,7 +149,7 @@ A clone rewrites these parts of the target slot to describe the source:
 
 Cloning a colour variant gives the recolour too.
 
-By default the clone copies the data:
+By default (*Copy the files* in the dialog) the clone copies the data:
 
 - The 19 sub-files are copied to the end of ZZZZ.dat, so the clone can be retextured on its
   own.
@@ -173,6 +177,7 @@ them.
   files and round-trips exactly.
 - It writes the file in place when the result fits the entry's old slot. Files start every
   0x800 bytes, or every 32 bytes in the ARAM chunk. Otherwise it appends the file to ZZZZ.dat.
+  A restore or Undo leaves those bytes behind, which is harmless: no record points at them.
 - It repoints every descriptor that references the entry. In main.dol it patches the
   descriptor directly, including the ARAM-relative master character table. Inside a REL, it
   decompresses the REL out of aaaa.dat, patches it, recompresses it, and updates the REL's own

@@ -17,10 +17,8 @@ sounds, text and numbers of the game can all be changed. What it leaves out is u
         plants throw the ball, a Klaptrap's area. Built, and waits for a person's test.
   - [ ] The fence: move it, raise it, change its surface, with the problems shown in the park.
         Built, and waits for a person's test.
-  - [ ] *Replace with a copy of…* for a park: the model, sky, walls and lights of another one.
-        What stands in the park belongs to its slot, so the page has to say what stays.
-- [ ] *Replace with a copy of…* as the name for cloning a character onto a slot, with
-      pictures to pick from.
+  - [ ] *Replace with a copy of…*: another park's model, sky, walls and light in this one's
+        place. Built, and waits for a person's test.
 - [ ] **Songs from a real music program.** The MIDI import works with test files. A song
       exported from Ableton Live still has to be tried in the game.
 - [ ] **A person's test of the packaged app**, with what a script couldn't do: the file
