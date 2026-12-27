@@ -9,6 +9,12 @@ thing is, and never need to know which file it is in:
   a gallery or list of each kind. A character's page has its model,
   animations, colours, voices, stats and files together. A stadium's has the
   park, its props and how the ball bounces there.
+- **Add…** on Characters, Stadiums, Objects, Pictures, Music and Sounds: puts something
+  beside the game's own, as a copy of one of the game's files or from a file of yours. It
+  needs a [code mod](added-assets.md), and starts one if the open game isn't. The new
+  thing's page says whether the game uses it yet, and what to change so that it does. On
+  Characters and Stadiums it also puts a copy in another one's place, without code
+  (characters only outside a code mod).
 - **All files**, where the editor opens: every indexed file, as a folder tree under the decomp's names,
   or as a list. The technical view adds ids, offsets, sizes and sorting. The
   archive map is described below. Add a file... (where the game takes added

@@ -2,8 +2,10 @@
   // Asks for the name of an added file: a new one, a copy of one of the game's, or a new name.
   import { cNameOf } from './api'
 
-  let { title, action, name = '', pick = false, stream = false, onsave, onclose }: {
+  let { title, action, name = '', pick = false, folder = '', accept = '', stream = false, sound = false, onsave, onclose }: {
     title: string; action: string; name?: string
+    folder?: string; accept?: string                    // for one kind of file: where its name starts, and what to choose
+    sound?: boolean                                     // audio is a sound effect, without asking
     pick?: boolean                                      // also asks for the file
     stream?: boolean                                    // the file is streamed music
     onsave: (name: string, file: File | null, options: Record<string, string>) => Promise<void>; onclose: () => void
@@ -36,9 +38,11 @@
   const elsewhere = $derived(!pick || !file ? ''
     : /\.midi?$/i.test(file.name) ? 'A MIDI file needs instruments. Open Music, then Import MIDI… on the song whose instruments it should use, and press Add as a new song….'
     : /\.(glb|gltf)$/i.test(file.name) ? 'An animation needs a skeleton. Open the file of the character or object that it moves, play one of its animations, and press Add a new animation….' : '')
+  const HINT = $derived(accept === '.png' ? 'A PNG picture.' : stream || sound ? 'WAV, MP3, FLAC or OGG.' : folder ? "A file in the game's own format." : "A PNG picture, a sound or song (WAV, MP3, FLAC or OGG), or a file in the game's own format.")
   const audio = $derived(!!file && /\.(wav|mp3|flac|ogg|m4a|aac|opus|wma)$/i.test(file.name))
   let as = $state<'sound' | 'stream'>('sound')
-  const song = $derived(!pick ? stream : audio ? as === 'stream' : !!file && /\.adp$/i.test(file.name))
+  const fixed = $derived(pick && (stream || sound))   // the page it is added from says what audio is
+  const song = $derived(!pick || fixed ? stream : audio ? as === 'stream' : !!file && /\.adp$/i.test(file.name))
 
   const clean = $derived(value.trim())
   function choose(f: File | null) {
@@ -46,12 +50,12 @@
     // a guess that can be changed: long recordings are songs
     if (f) as = f.size > (/\.wav$/i.test(f.name) ? 4e6 : 6e5) ? 'stream' : 'sound'
     // a name the user typed stays
-    if (f && !clean) value = f.name.replace(/\.[^.]*$/, '').replace(/[^A-Za-z0-9_-]+/g, '_')
+    if (f && !clean) value = folder + f.name.replace(/\.[^.]*$/, '').replace(/[^A-Za-z0-9_-]+/g, '_')
   }
   async function save(e: Event) {
     e.preventDefault()
     busy = true; error = ''
-    try { await onsave(clean, file, picture ? { format } : song ? { as: 'stream' } : audio ? { as } : {}) } catch (x: any) { error = x.message } finally { busy = false }
+    try { await onsave(clean, file, picture ? { format } : song ? { as: 'stream' } : audio ? { as: fixed ? 'sound' : as } : {}) } catch (x: any) { error = x.message } finally { busy = false }
   }
 </script>
 
@@ -63,8 +67,8 @@
     <h2 id="added-title">{title}</h2>
     {#if pick}
       <div class="row">
-        <label class="btn">Choose a file… <input type="file" hidden onchange={e => choose((e.target as HTMLInputElement).files?.[0] ?? null)}></label>
-        <span class="small" class:dim={!file}>{file ? file.name : "A PNG picture, a sound or song (WAV, MP3, FLAC or OGG), or a file in the game's own format."}</span>
+        <label class="btn">Choose a file… <input type="file" accept={accept || undefined} hidden onchange={e => choose((e.target as HTMLInputElement).files?.[0] ?? null)}></label>
+        <span class="small" class:dim={!file}>{file ? file.name : HINT}</span>
       </div>
       {#if elsewhere}<p class="warn small">{elsewhere}</p>{/if}
       {#if picture}
@@ -72,12 +76,12 @@
           <select bind:value={format}>{#each FORMATS as [f, about]}<option value={f}>{f}: {about}</option>{/each}</select>
         </label>
       {:else if audio}
-        <label class="name">Add it as
+        {#if !fixed}<label class="name">Add it as
           <select bind:value={as}>
             <option value="sound">a sound effect: starts at once, kept in memory</option>
             <option value="stream">streamed music: plays from the disc, any length</option>
           </select>
-        </label>
+        </label>{/if}
         {#if song}<p class="dim small">It is converted now, which takes a few seconds.</p>
         {:else}<p class="dim small">It is stored in mono. You can add more sounds to the same file afterwards.</p>{/if}
       {/if}

@@ -1,6 +1,7 @@
 <script lang="ts">
   // Every texture in the game, one tile per file. Opening a file shows its pictures; ticked pictures
   // can be downloaded together, across files.
+  import AddButton from './AddButton.svelte'
   import { app } from './state.svelte'
   import { to } from './router.svelte'
   import { hasPictures, isObject, isUnused } from './places'
@@ -83,9 +84,8 @@
     <div>
       <h1>Pictures</h1>
       <div class="dim small">Every texture in the game: menus, portraits, and the skins of characters and stadiums.</div>
-      {#if app.canAdd}<div class="dim small">To add a picture beside the game's own, for your C code to draw, use <b>Add a file…</b> in <a href={to('files', 'added')}>All files</a>.</div>{/if}
     </div>
-    <input type="search" placeholder="Filter pictures…" bind:value={filter}>
+    <div class="row"><input type="search" placeholder="Filter pictures…" bind:value={filter}><AddButton kind="pictures" /></div>
   </div>
 
   <div class="row filters">

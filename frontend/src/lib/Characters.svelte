@@ -3,7 +3,8 @@
   // 3D view, voice, stats and files, all on one scrolling page.
   import { api, urls, kb, KIND_LABEL, type EntryDetail, type RosterDetail, type RosterFile, type SlotInfo } from './api'
   import { app } from './state.svelte'
-  import { to, router } from './router.svelte'
+  import { to, router, setTab } from './router.svelte'
+  import AddButton from './AddButton.svelte'
   import CopyDialog, { type Pick } from './CopyDialog.svelte'
   import ModelViewer from './ModelViewer.svelte'
   import ReplaceAnimation from './ReplaceAnimation.svelte'
@@ -193,6 +194,12 @@
     target = own.find(s => s.clone_of === null)?.slot ?? 0
     msg = ''; picking = true
   }
+  // Add… on the gallery leads here
+  $effect(() => {
+    if (router.tab !== 'copy' || !own.length) return
+    setTab('')
+    if (!whyNot) pickCopy()
+  })
   async function reread() {
     await app.cloned(); await loadSlots()
     if (openId !== null) await load(openId, true)
@@ -216,7 +223,7 @@
   {#if openId === null}
     <div class="pagehead">
       <h1>Characters</h1>
-      <input type="search" placeholder="Find a character" bind:value={filter}>
+      <div class="row"><input type="search" placeholder="Find a character" bind:value={filter}><AddButton kind="characters" canSwap={canClone} /></div>
     </div>
     {#if !app.roster.length}
       <div class="dim">No characters found.</div>
@@ -287,6 +294,7 @@
           <p class="dim small" style="margin:8px 0 0" title={isBody ? 'Pick an animation bank to play its animations. The colour list draws the model with a variant\'s textures. Hands, gloves and the bat attach to the wrists; the bat is built into the batting hands and pulled out by a hand pose.' : ''}>
             {model.role}: {model.meshes.join(', ')} · {model.triangles.toLocaleString()} triangles · {model.textures ? model.textures + ' textures' : 'body textures'} · {kb(model.size)}
           </p>
+          {#if router.tab === 'animation' && app.canAdd}<p class="guide small">Play the animation that yours starts from. Then press <b>Add a new animation…</b> below it.</p>{/if}
           {#if app.canEdit && clip && playedBank}
             <div style="margin-top:12px"><ReplaceAnimation id={model.entry} section={model.section} bank={playedBank} {clip} onchanged={async () => { await app.edited(); animated++ }} /></div>
           {/if}

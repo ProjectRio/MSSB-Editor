@@ -151,6 +151,7 @@ export interface AddedFile {
   // what it takes, and what the game leaves free in its fullest scene
   sounds: { group: string; names: string[]; files: string[]; memory: number; free: number; scene: string } | null
   copy: string | null; copy_id: number | null
+  copy_c_name: string | null; copy_used_in: string[]   // the original's C name, and where the folder's code loads it
   pictures: [number, string][]      // of a copy: the textures with a PNG of the mod's own
   made_by_build: { path: string; there: boolean } | null
   files: string[]; used_in: string[]; built: number | null

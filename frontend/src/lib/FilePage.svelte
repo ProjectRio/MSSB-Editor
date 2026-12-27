@@ -253,6 +253,7 @@
         {#if canReplace}
           <div class="swap"><ReplaceModel id={d.id} {section} copies={d.copies ?? []} onchanged={reload} /></div>
         {/if}
+        {#if part[1] === 'animation' && app.canAdd}<p class="guide small">{d.banks.length ? 'Play the animation that yours starts from. Then press' : 'This model has no animations, so none can be added to it. Pick a model that has some, and press'} <b>Add a new animation…</b> below it.</p>{/if}
         {#if canReplace && clip && playedBank}
           <div class="swap"><ReplaceAnimation id={d.id} {section} bank={playedBank} {clip} onchanged={reload} /></div>
         {/if}

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte'
+  import AddButton from './AddButton.svelte'
   import { app } from './state.svelte'
   import { to } from './router.svelte'
   import StopJob from './StopJob.svelte'
@@ -94,7 +95,7 @@
 </script>
 
 <div class="page">
-  <h1>Music</h1>
+  <div class="pagehead"><h1>Music</h1><AddButton kind="music" /></div>
   {#if loadErr}<div class="card warn">{loadErr}</div>{/if}
   {#if !info}
     {#if !loadErr}<div class="dim">loading…</div>{/if}
@@ -130,7 +131,6 @@
               {:else}The track is {sel.seconds} s long now. Your song can be any length: the game plays all of it, and stadium and menu music starts again at the end.{/if}
             </div>
           {/if}
-          {#if app.canAdd}<div class="dim small" style="margin-top:6px">To add a song beside the game's own, for your C code to play, use <b>Add a file…</b> in <a href={to('files', 'added')}>All files</a>.</div>{/if}
         </div>
         <div class="step">
           <b>3. Install</b>

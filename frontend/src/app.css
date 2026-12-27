@@ -20,6 +20,7 @@ code { background: #0f1115; padding: 1px 5px; border-radius: 4px; font-size: 13p
 pre { background: #0f1115; padding: 10px; border-radius: 6px; overflow: auto; font: 12px/1.4 ui-monospace, Consolas, monospace; margin: 0; }
 .dim { color: var(--dim); }
 .warn { color: var(--warn); }
+.guide { border-left: 3px solid var(--acc); padding: 6px 10px; background: var(--panel2); }
 .ok { color: var(--acc2); }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; }
 .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }

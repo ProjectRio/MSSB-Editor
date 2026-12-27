@@ -332,6 +332,13 @@ pub fn macro_name(name: &str) -> String {
     format!("ADDED_ASSET_{}", words.join("_").to_ascii_uppercase())
 }
 
+/// The C name that mssb-dtk gives one of the game's files, by its path in assets/.
+pub fn game_macro(path: &str) -> String {
+    let dir = path.rfind('/').map_or(0, |i| i + 1);
+    let stem = path[dir..].rfind('.').map_or(path, |i| &path[..dir + i]);
+    macro_name(stem).replacen("ADDED_", "", 1)
+}
+
 /// Checks a name such as `tex/my_logo`.
 pub fn check_name(name: &str) -> Result<()> {
     let ok = |part: &str| {
@@ -1202,6 +1209,14 @@ mod tests {
 
     fn get(text: &str, base: &str) -> Result<Source> {
         parse(text, base, Path::new("x"), &Path::new("build").join(base))
+    }
+
+    #[test]
+    fn the_games_own_c_names() {
+        let is = |path, name| assert_eq!(game_macro(path), name);
+        is("stadium/mario_stadium.dat", "ASSET_STADIUM_MARIO_STADIUM");
+        is("char/daisy/anim_test.dat", "ASSET_CHAR_DAISY_ANIM_TEST");
+        is("a.b/plain", "ASSET_A_B_PLAIN");
     }
 
     #[test]

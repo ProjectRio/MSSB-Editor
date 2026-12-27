@@ -132,7 +132,7 @@
     if (p) extractDisc(p)
   }
   // a new decomp folder: open it, and extract the disc into it
-  let starting = $state(false)
+  let starting = $state(router.tab === 'start')   // Add… on a page leads here
   async function started(folder: string, rel: string | null, disc: string) {
     path = folder
     // this page stays while the game opens only when it is the settings page

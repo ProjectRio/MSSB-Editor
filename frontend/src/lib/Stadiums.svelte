@@ -3,7 +3,8 @@
   // plays (the game's stadium tables) and files.
   import { api, urls, kb, type EntryDetail, type Park, type StadiumDetail, type PropModel } from './api'
   import { app } from './state.svelte'
-  import { to, router } from './router.svelte'
+  import { to, router, setTab } from './router.svelte'
+  import AddButton from './AddButton.svelte'
   import CopyDialog, { type Pick } from './CopyDialog.svelte'
   import ParkEditor from './ParkEditor.svelte'
   import ModelViewer, { type SceneProp } from './ModelViewer.svelte'
@@ -101,6 +102,12 @@
   const matchChanged = $derived(!!d && app.modified.includes(d.files[0]?.entry))
   const REPLACE: Question = { title: 'Replace the park?', save: 'Save first', other: 'Throw away', discard: true }
   async function pickCopy() { if (await mayGo(REPLACE)) picking = true }
+  // Add… on the gallery leads here
+  $effect(() => {
+    if (router.tab !== 'copy' || !d) return
+    setTab('')
+    if (!canCopy) pickCopy()
+  })
   async function swapped(run: Promise<unknown>) {
     await run
     await app.edited()
@@ -129,7 +136,7 @@
   {#if openId === null}
     <div class="pagehead">
       <h1>Stadiums</h1>
-      <input type="search" placeholder="Find a stadium" bind:value={filter}>
+      <div class="row"><input type="search" placeholder="Find a stadium" bind:value={filter}><AddButton kind="stadiums" canSwap={app.canEdit} /></div>
     </div>
     {#if !app.stadiums.length}
       <div class="dim">No stadiums found.</div>

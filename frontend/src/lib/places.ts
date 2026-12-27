@@ -19,8 +19,9 @@ export const PLACES: Place[] = [
 export const placeOf = (page: PageId) => PLACES.find(p => p.page === page)
 
 const MODELS = new Set(['prop model', 'model', 'character model', 'hand model', 'glove model', 'stadium', 'stadium props'])
+export const isModel = (e: EntrySummary) => MODELS.has(e.category)
 /** A model that is not part of a character or a stadium. */
-export const isObject = (e: EntrySummary) => MODELS.has(e.category) && !app.ownerOf(e)
+export const isObject = (e: EntrySummary) => isModel(e) && !app.ownerOf(e)
 /** Data the game never loads. */
 export const isUnused = (e: EntrySummary) => e.path.startsWith('unreferenced/') || e.tag === 'mirror' || e.tag === 'leftover' || e.tag.startsWith('proto')
 /** Only the developers' debug menu loads it. */
