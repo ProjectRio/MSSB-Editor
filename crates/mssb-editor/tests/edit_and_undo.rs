@@ -445,6 +445,65 @@ fn every_kind_of_edit_can_be_undone() {
     );
     assert_eq!(rule(&back, "klaptrap-slows", "slow"), json!(0.5));
 
+    // the fence of a park with two files, saved in one step with how the ball plays there
+    let yoshi = "/api/stadiums/3/parts";
+    let line = "/api/stadiums/3/fence";
+    let line_was = get_json(line);
+    let parks: Vec<u64> = serde_json::from_value(line_was["files"].clone()).unwrap();
+    assert_eq!(parks.len(), 2);
+    let old: Vec<_> = parks.iter().map(|f| data(*f)).collect();
+    let moves = line_was["points"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| match p["free"] == true {
+            true => json!({"out": 4.0, "lift": 3.0}),
+            false => json!({"out": 0.0, "lift": 0.0}),
+        });
+    let moves: Vec<Value> = moves.collect();
+    let surfaces = line_was["stretches"].as_array().unwrap().iter();
+    let surfaces: Vec<Value> = surfaces.map(|s| s["surface"].clone()).collect();
+    let bend = json!({
+        "stamp": line_was["stamp"], "points": moves, "surfaces": surfaces, "picture": true,
+    });
+    assert_eq!(post(&format!("{line}/check"), &bend)["problems"], json!([]));
+    let edit = json!({
+        "stamp": get_json(yoshi)["stamp"], "fence": bend, "rules": {"bounce": {"wall": 0.6}},
+    });
+    assert_eq!(rule(&post(yoshi, &edit), "bounce", "wall"), json!(0.6));
+    let last = get_json("/api/undo")["undo"].clone();
+    assert!(last.to_string().contains("Yoshi Park"), "{last}");
+    // one step takes both back, and one brings them again
+    post("/api/undo", &json!({}));
+    assert_eq!(get_json(line), line_was);
+    let wall = |p: &Value| rule(p, "bounce", "wall");
+    assert_ne!(wall(&get_json(yoshi)), json!(0.6));
+    post("/api/redo", &json!({}));
+    assert_eq!(wall(&get_json(yoshi)), json!(0.6));
+    let now = get_json(line);
+    for (p, want) in now["points"].as_array().unwrap().iter().zip(&moves) {
+        for way in ["out", "lift"] {
+            let off = p[way].as_f64().unwrap() - want[way].as_f64().unwrap();
+            assert!(off.abs() < 0.02, "{p} should be {want}");
+        }
+    }
+    for (f, old) in parks.iter().zip(&old) {
+        assert_ne!(data(*f), *old);
+    }
+    // the same page again, which doesn't know of that
+    let (status, _) = send("POST", yoshi, "", edit.to_string().into());
+    assert_eq!(status, 400);
+    post(&format!("{line}/restore"), &json!({}));
+    for (f, old) in parks.iter().zip(&old) {
+        assert_eq!(data(*f), *old);
+    }
+    post(
+        yoshi,
+        &json!({"stamp": get_json(yoshi)["stamp"], "fence": {
+            "stamp": get_json(line)["stamp"], "points": moves, "surfaces": surfaces, "picture": false,
+        }}),
+    );
+
     // a model from its own export, twice: the file must not grow each time
     let park = id_of("stadium/mario_stadium.dat");
     let field = format!("/api/entry/{park}/model/3");
@@ -609,6 +668,8 @@ fn every_kind_of_edit_can_be_undone() {
         &json!({"kinds": ["klaptraps"]}),
     );
     assert_eq!(back, jungle_was);
+    assert_eq!(post(&format!("{line}/restore"), &json!({})), line_was);
+    post(&format!("{yoshi}/restore"), &json!({"kinds": ["bounce"]}));
     restore(hands);
     post(&format!("/api/music/restore?track={track}"), &json!({}));
     restore(group);

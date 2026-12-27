@@ -105,7 +105,20 @@ export interface ParkRules {
 export interface ParkPoint { name: string; what: 'base' | 'fielder'; pos: number[] }
 export interface Park { kinds: ParkKind[]; rules: ParkRules[]; layouts: [string, string][]; points: ParkPoint[]; stamp: string; why: string | null }
 export interface ParkDraft { from: number | null; pos: number[]; rot: number; scale: number[]; fields: Record<string, number>; area: number[][] | null }
-export interface ParkDrafts { kinds: Record<string, ParkDraft[]>; rules: Record<string, Record<string, number>> }
+export interface ParkDrafts { kinds: Record<string, ParkDraft[]>; rules: Record<string, Record<string, number>>; fence: FenceDraft | null }
+
+// The fence of a park (fence.rs). A point is a place where it can be taken hold of, and says how far
+// it was moved from where the original game has it.
+export interface FenceMove { out: number; lift: number }
+export interface FencePoint extends FenceMove { at: number[]; far: number; top: number; free: boolean; least: number; most: number; lowest: number; highest: number }
+export interface FenceStretch { from: number; to: number; high: number; surface: number | null; was: number | null }
+export interface Fence {
+  edit: Can; stamp: string; points: FencePoint[]; stretches: FenceStretch[]
+  corners: { angle: number; far: number; top: number; mix: [number, number, number] }[]
+  picture: boolean; changed: boolean; files: number[]; others: number; kinds: [number, string, string][]
+}
+export interface FenceDraft { stamp: string; points: FenceMove[]; surfaces: (number | null)[]; picture: boolean }
+export interface FenceProblem { text: string; at: number[] | null; picture: boolean }
 
 // Where the game's source uses a table of data, from the public decompilation.
 export interface CodeUse { file: string; line: number; fn: string | null }
@@ -278,6 +291,9 @@ export const api = {
   stadium: (id: number) => j<StadiumDetail>('/api/stadiums/' + id),
   park: (id: number) => j<Park>(`/api/stadiums/${id}/parts`),
   savePark: (id: number, stamp: string, drafts: ParkDrafts) => j<Park>(`/api/stadiums/${id}/parts`, send({ stamp, ...drafts })),
+  fence: (id: number) => j<Fence>(`/api/stadiums/${id}/fence`),
+  checkFence: (id: number, d: FenceDraft) => j<{ problems: FenceProblem[] }>(`/api/stadiums/${id}/fence/check`, send(d)),
+  restoreFence: (id: number) => j<Fence>(`/api/stadiums/${id}/fence/restore`, { method: 'POST' }),
   restorePark: (id: number, kinds: string[]) => j<Park>(`/api/stadiums/${id}/parts/restore`, send({ kinds })),
 }
 

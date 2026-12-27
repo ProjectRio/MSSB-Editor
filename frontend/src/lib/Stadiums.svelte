@@ -7,6 +7,7 @@
   import ParkEditor from './ParkEditor.svelte'
   import ModelViewer, { type SceneProp } from './ModelViewer.svelte'
   import Thumb from './Thumb.svelte'
+  import { fileName } from './parts'
   import { stadiumShot } from './thumb3d'
   import ValueTable from './ValueTable.svelte'
 
@@ -71,13 +72,8 @@
       url: urls.glb(p.entry, m.section, m.banks.filter(b => !ONE_SHOT.test(b.name)).map(b => b.key).join(',') || undefined),
       instances: m.fixed ? null : m.instances }))))
   const unplaced = $derived(!d ? 0 : d.props.reduce((n, p) => n + p.models.filter(m => !m.fixed && !m.instances.length).length, 0))
-  // day/night from the sky dome's texture; the same letter keeps files apart when two are alike
-  const variantLabel = (f: { slots?: number[]; sky?: { night: boolean } | null }) => {
-    if (!d) return ''
-    const kind = f.sky ? (f.sky.night ? 'night' : 'day') : 'stadium'
-    const twins = d.files.filter(x => (x.sky ? (x.sky.night ? 'night' : 'day') : 'stadium') === kind)
-    return twins.length > 1 ? `${kind} ${String.fromCharCode(65 + twins.indexOf(f as any))}` : kind
-  }
+  // from the sky dome's texture
+  const skyOf = (f: { sky?: { night: boolean } | null }) => f.sky ? (f.sky.night ? 'night' : 'day') : ''
   const editable = $derived(!!park?.kinds.length)
   // the curated stadium tables that the park's editor doesn't have
   const parkTables = $derived(app.tables.filter(t => t.curated && t.about === 'stadium' && !park?.rules.some(r => r.tables.includes(t.key))))
@@ -119,7 +115,7 @@
       <!-- all of this is there before the park is read, so that nothing moves when it is -->
       <div class="pagehead">
         <div>
-          <h1>{d?.name ?? app.stadiums[pos]?.name ?? ''}</h1>
+          <h1>{d?.name ?? app.stadiums[pos]?.name ?? '\u00a0'}</h1>
           <div class="dim small">{#if d}stadium {d.id + 1} of 7 · {d.files.length} file{d.files.length === 1 ? '' : 's'}{d.props.length ? ` · ${d.props.length} prop${d.props.length === 1 ? '' : 's'}` : ''}{:else}{loading ? 'loading…' : '\u00a0'}{/if}</div>
         </div>
         <div class="row">
@@ -133,6 +129,7 @@
         {#if prev}<a href={to('stadiums', prev.id)}>← {prev.name}</a>{/if}
         {#if prev && next} · {/if}
         {#if next}<a href={to('stadiums', next.id)}>{next.name} →</a>{/if}
+        {#if !prev && !next}&nbsp;{/if}
       </div>
     {/if}
     {#if d && !err}
@@ -142,7 +139,7 @@
         <div class="pick">
           <div class="group">
             <span class="lbl">File</span>
-            {#each d.files as f}<button class="chip" class:on={entry === f.entry} onclick={() => (entry = f.entry)} title={`${(f.triangles ?? 0).toLocaleString()} triangles · ${f.textures} textures · ${kb(f.size)} · table slots ${(f.slots ?? []).join(', ')}`}>{#if f.sky}<i class="sky" style="background:rgb({f.sky.rgb.join(',')})"></i>{/if}{variantLabel(f)}</button>{/each}
+            {#each d.files as f}<button class="chip" class:on={entry === f.entry} onclick={() => (entry = f.entry)} title={`${(f.triangles ?? 0).toLocaleString()} triangles · ${f.textures} textures · ${kb(f.size)} · table slots ${(f.slots ?? []).join(', ')}`}>{#if f.sky}<i class="sky" style="background:rgb({f.sky.rgb.join(',')})"></i>{/if}{fileName(f, d.files)}{#if f.sky}<span class="dim small" style="margin-left:6px">{skyOf(f)}</span>{/if}</button>{/each}
           </div>
           {#if d.props.length}
             <div class="group">
@@ -214,7 +211,7 @@
           <tbody>
             {#each d.files as f}
               <tr>
-                <td><a href={to('file', f.entry)}>{variantLabel(f)}</a>{#if app.modified.includes(f.entry)} <span class="dot" title="changed"></span>{/if} <span class="dim small">(table slots {(f.slots ?? []).join(', ')})</span></td>
+                <td><a href={to('file', f.entry)}>{fileName(f, d.files)}</a>{#if app.modified.includes(f.entry)} <span class="dot" title="changed"></span>{/if} <span class="dim small">({skyOf(f) ? skyOf(f) + ', ' : ''}table slots {(f.slots ?? []).join(', ')})</span></td>
                 <td class="dim">{(f.triangles ?? 0).toLocaleString()} triangles · {f.textures} textures · {f.sections} sections</td>
                 <td class="dim">{kb(f.size)}</td>
                 <td><a href={urls.data(f.entry)}>download</a></td>

@@ -9,24 +9,28 @@
     const turn = (c: number[]) => Math.atan2(c[1] - mid[1], c[0] - mid[0])
     return [...area].sort((a, b) => turn(a) - turn(b))
   }
+  /** The fence as it is to be: how each point was moved, and whether the picture goes along. */
+  export interface SceneFence { f: Fence; points: FenceMove[]; picture: boolean; shown: boolean; marks: number[][] }
   /** What of the park is drawn. */
+  import type { Fence, FenceMove } from './api'
   export interface Layers { field: boolean; ground: boolean; foul: boolean; scenery: boolean; points: boolean }
 </script>
 
 <script lang="ts">
   // A park in 3D, with the things that stand in it. Click one to select it, and drag its
   // handles to move or turn it. It draws what it is given and says what was asked for.
-  import { onMount } from 'svelte'
+  import { onMount, untrack } from 'svelte'
   import * as THREE from 'three'
   import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
   import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js'
   import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
   import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js'
   import { urls, type ParkPoint } from './api'
+  import { bend, fenceAt, type Bend } from './fence'
   import { modelLoader } from './layers'
   import { collisionMesh, disposeScene, dress, FlyCamera, isGlare, isSky, nearPlane, type CollisionJson, type TagLegend } from './scene3d'
 
-  let { entry, items, scenery = [], points = [], layers, selected, mode, height, turn, animate = true, lit = true, legend = $bindable([]), names = $bindable({}), onselect, onmove, oncorner, onkey }: {
+  let { entry, items, scenery = [], points = [], layers, selected, mode, height, turn, animate = true, lit = true, legend = $bindable([]), names = $bindable({}), fence = null, onselect, onmove, oncorner, onfence, onkey }: {
     entry: number
     items: SceneItem[]
     scenery?: string[]              // models that stand where their file puts them
@@ -40,9 +44,11 @@
     lit?: boolean
     legend?: TagLegend[]
     names?: Record<string, string>
+    fence?: SceneFence | null
     onselect: (id: string | null) => void
     onmove: (id: string, pos: number[], rot: number) => void
     oncorner?: (id: string, n: number, at: number[]) => void   // a corner of its area was dragged
+    onfence?: (id: string, out: number, lift: number, first: boolean) => void   // since the handle was taken
     onkey?: (e: KeyboardEvent) => void
   } = $props()
 
@@ -56,7 +62,8 @@
   let renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera, controls: OrbitControls, gizmo: TransformControls
   const scene = new THREE.Scene()
   const thingsRoot = new THREE.Group(), sceneryRoot = new THREE.Group(), pointsRoot = new THREE.Group()
-  const cornersRoot = new THREE.Group(), aimsRoot = new THREE.Group()
+  const cornersRoot = new THREE.Group(), aimsRoot = new THREE.Group(), fenceRoot = new THREE.Group()
+  const held = new THREE.Object3D()   // what the handles of the fence hang on
   let field = $state.raw<THREE.Object3D | null>(null)
   let ground = $state.raw<THREE.Group | null>(null), foul = $state.raw<THREE.Group | null>(null)
   let alive = true
@@ -102,11 +109,11 @@
     // a soft ambient plus a headlight riding on the camera, for the lit materials
     scene.add(new THREE.AmbientLight(0xffffff, 1.6))
     const head = new THREE.DirectionalLight(0xffffff, 1.8); head.position.set(0.3, 0.6, 1); camera.add(head); scene.add(camera)
-    scene.add(thingsRoot, sceneryRoot, pointsRoot, cornersRoot, aimsRoot)
+    scene.add(thingsRoot, sceneryRoot, pointsRoot, cornersRoot, aimsRoot, fenceRoot, held)
     gizmo = new TransformControls(camera, canvas)
     gizmo.setSize(0.9)
     scene.add(gizmo.getHelper())
-    gizmo.addEventListener('dragging-changed', e => { dragging = !!e.value; controls.enabled = !dragging })
+    gizmo.addEventListener('dragging-changed', e => { dragging = !!e.value; controls.enabled = !dragging; taken = dragging && onFence(selected) ? held.position.clone() : null; first = true })
     gizmo.addEventListener('objectChange', moved)
     reset()
     ready = true
@@ -140,15 +147,33 @@
 
   // the park itself, and what a ball hits
   let loads = 0
+  /** Where the fence stands in what was loaded. */
+  let stands = { field: null as Stand | null, ground: null as Stand | null }
+  interface Stand { points: FenceMove[] }
+  let read = { entry: -1, stamp: '' }
+  const stamp = $derived(fence?.f.stamp ?? '')
+  /** Where the file has the fence that is being read. */
+  function standNow(picture: boolean): Stand | null {
+    if (!fence) return null
+    const points = fence.f.points.map(p => picture && !fence.f.picture ? { out: 0, lift: 0 } : { out: p.out, lift: p.lift })
+    return { points }
+  }
   $effect(() => {
     if (!ready) return
-    const my = ++loads, e = entry
-    msg = 'loading…'
+    const e = entry
+    const at = untrack(() => [standNow(true), standNow(false)])
+    // the fence was read after the park, which didn't change
+    const only = read.entry === e && read.stamp === '' && stamp !== ''
+    read = { entry: e, stamp }
+    if (only) { [stands.field, stands.ground] = at; return }
+    const my = ++loads
+    if (!untrack(() => field)) msg = 'loading…'
     modelLoader().loadAsync(urls.scene(e)).then(g => {
       if (my !== loads || !alive) return
       if (field) scene.remove(field)
       dress(g.scene, 0, { lit, wire: false })
       scene.add(g.scene)
+      stands.field = at[0] ?? standNow(true)
       field = g.scene
       msg = ''
     }, err => { if (my === loads) msg = 'could not load the park: ' + err })
@@ -162,6 +187,7 @@
       }
       const [a, b] = [only(false), only(true)]
       scene.add(a.group, b.group)
+      stands.ground = at[1] ?? standNow(false)
       ground = a.group; foul = b.group
       legend = [...a.legend, ...b.legend]
       names = j.names ?? {}
@@ -176,6 +202,111 @@
     const on = lit
     scene.traverse(o => { const ms = o.userData?.mats; if (ms) (o as THREE.Mesh).material = on ? ms.lit : ms.unlit })
   })
+
+  /** Bends everything of a part of the scene. */
+  function shape(root: THREE.Object3D, to: Bend | null) {
+    root.updateMatrixWorld(true)
+    const done = new Set<THREE.BufferGeometry>()
+    const p = new THREE.Vector3()
+    root.traverse(o => {
+      const g = (o as THREE.Mesh).geometry
+      if (!g?.attributes.position || done.has(g) || isSky(o) || isGlare(o)) return
+      done.add(g)
+      const at = g.attributes.position
+      if (!to && !g.userData.was) return
+      const was: Float32Array = g.userData.was ??= Float32Array.from({ length: at.count * 3 }, (_, i) => at.getComponent(Math.floor(i / 3), i % 3))
+      const back = o.matrixWorld.clone().invert()
+      for (let i = 0; i < at.count; i++) {
+        p.fromArray(was, i * 3)
+        const n = to && (p.applyMatrix4(o.matrixWorld), to(p.x, p.y, p.z))
+        if (n) p.fromArray(n).applyMatrix4(back)
+        else p.fromArray(was, i * 3)
+        at.setXYZ(i, p.x, p.y, p.z)
+      }
+      at.needsUpdate = true
+      g.computeBoundingSphere()
+      g.boundingBox = null
+    })
+  }
+  // the park as the fence on the page makes it
+  $effect(() => {
+    const want = fence, zero = want?.f.points.map(() => ({ out: 0, lift: 0 }))
+    if (field) shape(field, want && stands.field ? bend(want.f, stands.field.points, want.picture ? want.points : zero!) : null)
+  })
+  $effect(() => {
+    const to = fence && stands.ground ? bend(fence.f, stands.ground.points, fence.points) : null
+    for (const g of [ground, foul]) if (g) shape(g, to)
+  })
+
+  // the fence's own marks: a face over each stretch, a line along its top and a dot at each point
+  const onFence = (id: string | null) => !!id?.startsWith('fence:')
+  /** The points that a selection of the fence holds. */
+  function holds(id: string | null): number[] {
+    if (!fence || !id || !onFence(id)) return []
+    const n = Number(id.slice(7))
+    if (id[6] === 'p') return [n]
+    if (id[6] === 's') return [fence.f.stretches[n].from, fence.f.stretches[n].to]
+    return fence.f.points.flatMap((p, i) => p.free ? [i] : [])
+  }
+  const angleOf = (n: number) => { const [x, z] = fence!.f.points[n].at; return Math.atan2(x, -z) }
+  /** Where the handle of a selection is: on top of the fence, in the middle of what is held. */
+  function handleAt(id: string): THREE.Vector3 {
+    const all = holds(id).map(angleOf), a = (Math.min(...all) + Math.max(...all)) / 2
+    const { far, top } = fenceAt(fence!.f, fence!.points)(a)
+    return new THREE.Vector3(Math.sin(a) * far, top, -Math.cos(a) * far)
+  }
+  const dots = new Map<string, THREE.Sprite>()
+  function dot(colour: string, text = '') {
+    const c = document.createElement('canvas'); c.width = c.height = 64
+    const x = c.getContext('2d')!
+    x.beginPath(); x.arc(32, 32, 24, 0, 7); x.fillStyle = colour; x.fill()
+    x.lineWidth = 7; x.strokeStyle = '#101216'; x.stroke()
+    x.fillStyle = '#101216'; x.font = '800 40px system-ui, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(text, 32, 34)
+    const map = new THREE.CanvasTexture(c); map.colorSpace = THREE.SRGBColorSpace
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map, depthTest: false, sizeAttenuation: false }))
+    s.renderOrder = 5e5
+    return s
+  }
+  $effect(() => {
+    fenceRoot.traverse(o => { const m = o as THREE.Mesh; if (m.geometry && !(o as THREE.Sprite).isSprite) { m.geometry.dispose(); (m.material as THREE.Material).dispose() } else if ((o as THREE.Sprite).isSprite) { const k = (o as THREE.Sprite).material; k.map?.dispose(); k.dispose() } })
+    fenceRoot.clear(); dots.clear()
+    if (!fence?.shown) return
+    const at = fenceAt(fence.f, fence.points), taken = holds(selected), whole = selected === 'fence:all'
+    fence.f.stretches.forEach((s, n) => {
+      const from = angleOf(s.from), wide = angleOf(s.to) - from, id = 'fence:s' + n, on = id === selected || whole
+      // more than enough to pass every corner closely
+      const steps = Math.max(2, Math.ceil(wide / 0.02))
+      const rows = Array.from({ length: steps + 1 }, (_, i) => {
+        const a = from + wide * i / steps, { far, top } = at(a), r = far - 0.15
+        return [new THREE.Vector3(Math.sin(a) * r, 0.05, -Math.cos(a) * r), new THREE.Vector3(Math.sin(a) * r, top, -Math.cos(a) * r)]
+      })
+      const face = new THREE.Mesh(new THREE.BufferGeometry().setFromPoints(rows.slice(1).flatMap((b, i) => [rows[i][0], b[0], b[1], rows[i][0], b[1], rows[i][1]])),
+        new THREE.MeshBasicMaterial({ color: 0x5aa9ff, transparent: true, opacity: on ? 0.3 : 0, depthTest: false, depthWrite: false, side: THREE.DoubleSide }))
+      face.renderOrder = 3e5; face.userData.id = id
+      const top = new THREE.Line(new THREE.BufferGeometry().setFromPoints(rows.map(r => r[1])), new THREE.LineBasicMaterial({ color: on ? 0x5aa9ff : 0xffffff, transparent: true, opacity: on ? 1 : 0.55, depthTest: false }))
+      top.renderOrder = 3e5
+      fenceRoot.add(face, top)
+    })
+    fence.f.points.forEach((p, n) => {
+      if (!p.free) return
+      const a = angleOf(n), { far, top } = at(a), on = taken.includes(n), d = dot(on ? '#5aa9ff' : '#ffffff')
+      d.position.set(Math.sin(a) * far, top, -Math.cos(a) * far)
+      d.scale.setScalar(on ? 0.026 : 0.019)
+      dots.set('fence:p' + n, d); fenceRoot.add(d)
+    })
+    for (const [x, z] of fence.marks) {
+      const d = dot('#ff9a4f', '!'); d.position.set(x, at(Math.atan2(x, -z)).top + 3, z); d.scale.setScalar(0.04); fenceRoot.add(d)
+    }
+  })
+  function dotAt(e: PointerEvent): string | null {
+    const r = canvas.getBoundingClientRect()
+    for (const [id, d] of dots) {
+      const p = d.position.clone().project(camera)
+      if (p.z < 1 && Math.hypot(r.left + (p.x + 1) / 2 * r.width - e.clientX, r.top + (1 - p.y) / 2 * r.height - e.clientY) < 11) return id
+    }
+    return null
+  }
+  let taken: THREE.Vector3 | null = null, first = false
 
   // the props that stand where their file puts them
   $effect(() => {
@@ -266,6 +397,16 @@
     if (!ready) return
     void items
     for (const [id, h] of holders) if (h.outline) h.outline.visible = id === selected
+    if (fence?.shown && mode && holds(selected).length) {
+      const at = handleAt(selected!)
+      held.position.copy(at)
+      held.rotation.set(0, -Math.atan2(at.x, -at.z), 0)   // its z points to home
+      gizmo.setMode('translate'); gizmo.setSpace('local')
+      gizmo.showX = false; gizmo.showY = gizmo.showZ = true
+      if (gizmo.object !== held) gizmo.attach(held)
+      return
+    }
+    gizmo.setSpace('world')
     const h = selected ? holders.get(selected) : undefined
     if (!h || !mode || mode === 'area' || (mode === 'turn' && !turn)) { gizmo.detach(); return }
     gizmo.setMode(mode === 'turn' ? 'rotate' : 'translate')
@@ -342,6 +483,14 @@
   })
 
   function moved() {
+    if (gizmo.object === held) {
+      if (!taken || !selected) return
+      const by = held.position.clone().sub(taken), a = Math.atan2(taken.x, -taken.z)
+      const round = (v: number) => Math.round(v * 10) / 10
+      onfence?.(selected, round(by.x * Math.sin(a) - by.z * Math.cos(a)), round(by.y), first)
+      first = false
+      return
+    }
     const o = gizmo.object
     const it = o && items.find(i => i.id === selected)
     if (!o || !it) return
@@ -365,10 +514,14 @@
     const d = down
     down = null
     if (!d || d.gizmo || e.button !== 0 || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 4) return
+    const point = dotAt(e)
+    if (point) { onselect(point); return }
     aimRay(e)
     const first = (o: THREE.Object3D, ok: (x: THREE.Object3D) => boolean) =>
       ray.intersectObject(o, true).find(h => (h.object as THREE.Mesh).isMesh && seen(h.object) && ok(h.object))
-    const hit = first(thingsRoot, () => true)
+    let hit = first(thingsRoot, () => true)
+    const face = fence?.shown ? first(fenceRoot, () => true) : undefined
+    if (face && !(hit && hit.distance < face.distance)) hit = face
     // not through a wall, but what is half in the ground is taken
     const wall = hit && field?.visible ? first(field, o => !isSky(o) && !isGlare(o)) : undefined
     if (!hit || (wall && wall.distance < hit.distance - 3)) { onselect(null); return }
@@ -396,13 +549,13 @@
   /** Moves the view to one thing. */
   export function look(id: string) {
     const it = items.find(i => i.id === id)
-    if (!it) return
-    const at = new THREE.Vector3().fromArray(it.pos)
+    if (!it && !(fence && holds(id).length)) return
+    const at = it ? new THREE.Vector3().fromArray(it.pos) : handleAt(id)
     const from = camera.position.clone().sub(controls.target).normalize()
     // from the field, because the stands hide what is at the edge
     const field = new THREE.Vector3(-at.x, 0, -42 - at.z)
     if (field.length() > 25) from.copy(field.normalize()).setY(0.6).normalize()
-    from.multiplyScalar(Math.max(22, large(id) * 2.5))
+    from.multiplyScalar(it ? Math.max(22, large(id) * 2.5) : 40)
     controls.target.copy(at)
     camera.position.copy(at).add(from)
     controls.update()
@@ -410,8 +563,8 @@
   /** Whether a thing is on screen. */
   export function inView(id: string): boolean {
     const it = items.find(i => i.id === id)
-    if (!it) return false
-    const p = new THREE.Vector3().fromArray(it.pos).project(camera)
+    if (!it && !(fence && holds(id).length)) return false
+    const p = (it ? new THREE.Vector3().fromArray(it.pos) : handleAt(id)).project(camera)
     return p.z < 1 && Math.abs(p.x) < 0.9 && Math.abs(p.y) < 0.9
   }
   /** The place on the ground in the middle of the view. */

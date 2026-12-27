@@ -2,16 +2,17 @@
   // What stands in a park: a list of the things, the park in 3D and the selected one's settings.
   // Edits stay on this page until Save, which is one step for Undo.
   import { onMount, untrack } from 'svelte'
-  import { api, urls, type Can, type Park, type ParkAim, type ParkDrafts, type ParkKind, type ParkPart, type ParkRules, type PropModel, type StadiumDetail } from './api'
+  import { api, urls, type Can, type Fence, type FenceDraft, type FenceMove, type FenceProblem, type Park, type ParkAim, type ParkDrafts, type ParkKind, type ParkPart, type ParkRules, type PropModel, type StadiumDetail } from './api'
   import { app } from './state.svelte'
   import { go, to } from './router.svelte'
   import { register } from './unsaved.svelte'
-  import type { Action, ListGroup, Row } from './parts'
+  import { modesOf, type Action, type ListGroup, type Row } from './parts'
+  import { bend, direction, fenceAt } from './fence'
   import type { TagLegend } from './scene3d'
   import ActionBar from './ActionBar.svelte'
   import Inspector from './Inspector.svelte'
   import PartList from './PartList.svelte'
-  import ParkScene, { around, type Layers, type SceneAim, type SceneItem } from './ParkScene.svelte'
+  import ParkScene, { around, type Layers, type SceneAim, type SceneFence, type SceneItem } from './ParkScene.svelte'
 
   let { stadium, entry, night, park, onpark }: {
     stadium: StadiumDetail
@@ -56,6 +57,35 @@
 
   const startRules = (p: Park) => Object.fromEntries(p.rules.map(r => [r.id, Object.fromEntries(r.rules.map(x => [x.id, x.value]))]))
 
+  // The fence: where its points are, what its stretches are, and whether the picture goes along.
+  let fence = $state.raw<Fence | null>(null)
+  let bent = $state<FenceDraft>({ stamp: '', points: [], surfaces: [], picture: true })
+  let problems = $state.raw<FenceProblem[]>([])
+  let fenceShown = $state(true)
+  const startFence = (f: Fence): FenceDraft => ({ stamp: f.stamp, picture: f.picture, points: f.points.map(p => ({ out: p.out, lift: p.lift })), surfaces: f.stretches.map(s => s.surface) })
+  let reads = 0
+  async function readFence() {
+    const my = ++reads
+    const f = await api.fence(stadium.id).catch(() => null)
+    if (my !== reads) return
+    if (f && f.stamp !== bent.stamp) bent = startFence(f)   // else a save was refused, and the edits stay
+    fence = f
+  }
+  $effect(() => { void app.undos; void stadium.id; untrack(readFence) })
+  /** The fence, when the file that is shown has it. */
+  const here = $derived(fence?.files.includes(entry) ? fence : null)
+  const fenceEdits = $derived(!fence || bent.stamp !== fence.stamp ? 0
+    : fence.points.filter((p, i) => p.out !== bent.points[i].out || p.lift !== bent.points[i].lift).length
+    + fence.stretches.filter((s, i) => s.surface !== bent.surfaces[i]).length + Number(bent.picture !== fence.picture))
+  // what a player would notice about it, a moment after the last change
+  $effect(() => {
+    const d = $state.snapshot(bent), id = stadium.id
+    if (!fenceEdits) { problems = []; return }
+    let live = true
+    const t = setTimeout(() => api.checkFence(id, d).then(r => { if (live) problems = r.problems }, () => {}), 350)
+    return () => { live = false; clearTimeout(t) }
+  })
+
   // what the line below the park says was undone
   $effect(() => { if (app.undos) { note = ''; err = '' } })
 
@@ -66,7 +96,7 @@
       drafts = start(p)
       rules = startRules(p)
       if (!p.layouts.some(l => l[0] === layout)) layout = p.layouts[0]?.[0] ?? ''
-      if (selected && !find(selected)) selected = null
+      if (selected && !find(selected) && !onFence(selected)) selected = null
     })
   })
 
@@ -87,7 +117,7 @@
     return now.filter(i => !i.was || edited(i)).length + k.parts.length - now.filter(i => i.was).length
   }
   const rulesChanged = (s: ParkRules) => Object.fromEntries(s.rules.filter(r => rules[s.id]?.[r.id] !== r.value).map(r => [r.id, rules[s.id][r.id]]))
-  const count = $derived(park.kinds.reduce((n, k) => n + changesOf(k), 0) + park.rules.reduce((n, s) => n + Object.keys(rulesChanged(s)).length, 0))
+  const count = $derived(park.kinds.reduce((n, k) => n + changesOf(k), 0) + park.rules.reduce((n, s) => n + Object.keys(rulesChanged(s)).length, 0) + fenceEdits)
   const rulesOf = (k: ParkKind | undefined) => park.rules.filter(s => s.kind === (k?.id ?? null))
   const differs = (k: ParkKind) => k.changed || rulesOf(k).some(s => s.changed)
 
@@ -98,6 +128,117 @@
     return what ? `${n + 1}. ${what}` : `${k.name} ${n + 1}`
   }
   const away = (p: number[]) => `${Math.hypot(p[0], p[2]).toFixed(1)} m`
+  const onFence = (id: string | null) => !!id?.startsWith('fence:')
+  const FENCE = 'fence:all'
+  const field = (angle: number) => { const d = angle / Math.PI * 180; return Math.abs(d) < 15 ? 'center field' : `${d < 0 ? 'left' : 'right'} ${Math.abs(d) > 45.5 ? 'foul ground' : 'field'}` }
+  const angleOf = (f: Fence, n: number) => direction(f.points[n].at[0], f.points[n].at[1])
+  const free = $derived(here ? here.points.flatMap((p, i) => p.free ? [i] : []) : [])
+  const surface = (s: number | null) => fence?.kinds.find(k => k[0] === s)?.[1] ?? 'Several kinds'
+  function fenceName(f: Fence, id: string): string {
+    const n = Number(id.slice(7))
+    if (id === FENCE) return 'The whole fence'
+    if (id[6] === 'p') return `Point ${free.indexOf(n) + 1}, ${field(angleOf(f, n))}`
+    const s = f.stretches[n]
+    return `Stretch ${n + 1}, ${field((angleOf(f, s.from) + angleOf(f, s.to)) / 2)}`
+  }
+  const pointMoved = (f: Fence, n: number) => f.points[n].out !== bent.points[n].out || f.points[n].lift !== bent.points[n].lift
+  const fenceGroups = $derived.by<ListGroup[]>(() => {
+    const f = here
+    if (!f) return []
+    const item = (id: string, note: string, edited: boolean) => ({ id, name: fenceName(f, id), note, mark: edited ? 'edited' as const : undefined })
+    return [{
+      id: 'fence', name: 'The fence', closed: true, shown: fenceShown, changed: f.changed, items: [
+        item(FENCE, 'every point at once', false),
+        ...f.stretches.map((s, n) => item('fence:s' + n, surface(bent.surfaces[n]), s.surface !== bent.surfaces[n])),
+        ...free.map(n => item('fence:p' + n, `${(f.points[n].far + bent.points[n].out).toFixed(1)} m from home, ${(f.points[n].top + bent.points[n].lift).toFixed(1)} m high`, pointMoved(f, n))),
+      ] }]
+  })
+  /** The points of the fence that a selection holds. */
+  const holds = (f: Fence, id: string): number[] => {
+    const n = Number(id.slice(7))
+    return id === FENCE ? free : id[6] === 'p' ? [n] : [f.stretches[n].from, f.stretches[n].to]
+  }
+  const clamp = (v: number, lo: number, hi: number) => Math.round(Math.min(hi, Math.max(lo, v)) * 100) / 100
+  function setPoint(f: Fence, n: number, m: FenceMove) {
+    const p = f.points[n]
+    if (!p.free || !Number.isFinite(m.out + m.lift)) return
+    bent.points[n] = { out: clamp(m.out, p.least - p.far, p.most - p.far), lift: clamp(m.lift, p.lowest - p.top, p.highest - p.top) }
+  }
+  let before: FenceMove[] = []      // where the points were when the handle was taken
+  function drag(id: string, out: number, lift: number, first: boolean) {
+    const f = here
+    if (!f) return
+    if (first) before = $state.snapshot(bent.points)
+    for (const n of holds(f, id)) setPoint(f, n, { out: before[n].out + out, lift: before[n].lift + lift })
+  }
+  const PLAIN = "The stretches on its two sides bend along with it, so that nothing opens between them."
+  const fenceRows = $derived.by<Row[]>(() => {
+    const f = here, id = selected
+    if (!f || !id || !onFence(id)) return []
+    const num = (key: string, label: string, value: number, min: number, max: number, set: (v: number) => void): Row =>
+      ({ kind: 'number', id: key, label, value, min: Math.ceil(min * 10) / 10, max: Math.floor(max * 10) / 10, unit: 'm', step: 0.5, can: f.edit, set })
+    const both = (n: number, side = ''): Row[] => {
+      const p = f.points[n], m = bent.points[n]
+      return [
+        num('far' + n, 'Distance' + side, p.far + m.out, p.least, p.most, v => setPoint(f, n, { out: v - p.far, lift: bent.points[n].lift })),
+        num('top' + n, 'Height' + side, p.top + m.lift, p.lowest, p.highest, v => setPoint(f, n, { out: bent.points[n].out, lift: v - p.top })),
+      ]
+    }
+    const was = (n: number) => `${f.points[n].far.toFixed(1)} m from home, ${f.points[n].top.toFixed(1)} m high`
+    if (id === FENCE) {
+      const same = (k: keyof FenceMove) => free.every(n => bent.points[n][k] === bent.points[free[0]][k]) ? bent.points[free[0]][k] : NaN
+      const all = (k: keyof FenceMove, v: number) => free.forEach(n => setPoint(f, n, { ...bent.points[n], [k]: v }))
+      return [
+        num('out', 'Further out by', same('out'), -40, 50, v => all('out', v)),
+        num('lift', 'Higher by', same('lift'), -10, 36, v => all('lift', v)),
+        { kind: 'head', id: 'what', label: 'What moves', note: 'With "Wall only", the ball hits a wall that players see somewhere else.' },
+        { kind: 'choice', id: 'picture', label: 'Picture and wall', value: Number(bent.picture), options: [[1, 'Together'], [0, 'Wall only']], can: f.edit, set: v => (bent.picture = !!v) },
+      ]
+    }
+    if (id[6] === 'p') return [...both(Number(id.slice(7))), { kind: 'text', id: 'was', label: 'In the original game', value: was(Number(id.slice(7))) }]
+    const n = Number(id.slice(7)), s = f.stretches[n]
+    const kinds = f.kinds.map(k => [k[0], k[1]] as [number, string])
+    return [
+      ...(s.surface === null ? [] : [
+        { kind: 'choice', id: 'surface', label: 'Kind', value: bent.surfaces[n], options: kinds, can: f.edit, set: (v: number) => (bent.surfaces[n] = v) } as Row,
+        { kind: 'head', id: 'kind', label: 'What it does', note: f.kinds.find(k => k[0] === bent.surfaces[n])?.[2] } as Row]),
+      { kind: 'head', id: 'left', label: 'Left end' }, ...both(s.from),
+      { kind: 'head', id: 'right', label: 'Right end' }, ...both(s.to),
+    ]
+  })
+  const fenceHelp = $derived.by(() => {
+    if (!here || !selected) return ''
+    // the versions of the park with this fence, and the ones with another
+    const [these, rest] = [true, false].map(v => stadium.files.filter(f => fence!.files.includes(f.entry) === v))
+    const files = these.length > 1 ? `The ${modesOf(these)} versions have this fence and change together.` : ''
+    const more = modesOf(rest), many = more.includes(' and ')
+    const others = !more ? '' : many ? ` The ${more} versions have another layout and stay as they are.` : ` The ${more} version has another layout and stays as it is.`
+    if (selected === FENCE) return `Drag the arrows, or give a number to set every point. ${files}${others}`
+    return selected[6] === 'p' ? `Drag the arrows to move it in or out, and up or down. ${PLAIN}` : `Drag the arrows to move both ends. ${PLAIN}`
+  })
+  // things that stood on the other side of the fence, or that it now goes through
+  const crossed = $derived.by(() => {
+    const f = here
+    if (!f || !f.points.some((_, i) => bent.points[i].out)) return []
+    const was = fenceAt(f, STILL(f)), now = fenceAt(f, bent.points)
+    return kinds.flatMap(k => (drafts[k.id] ?? []).flatMap((i, n) => {
+      const a = direction(i.pos[0], i.pos[2]), r = Math.hypot(i.pos[0], i.pos[2])
+      const [then, today] = [was(a).far, now(a).far]
+      const out = r > 1 && r < then && r > today - 1, into = r >= then && r < today + 1
+      return out || into ? [{ id: i.id, name: nameOf(k, i, n), at: [i.pos[0], i.pos[2]], text: out ? 'is now in the fence or behind it' : 'is now in the fence or in front of it' }] : []
+    }))
+  })
+  const STILL = (f: Fence): FenceMove[] => f.points.map(() => ({ out: 0, lift: 0 }))
+  /** Moves them by as much as the park around them. */
+  function along() {
+    const go = here && bend(here, STILL(here), bent.points)
+    if (go) for (const c of crossed) {
+      const i = find(c.id)!, to = go(i.pos[0], i.pos[1], i.pos[2])
+      if (to) i.pos = [Math.round(to[0] * 100) / 100, i.pos[1], Math.round(to[2] * 100) / 100]
+    }
+  }
+  const sceneFence = $derived<SceneFence | null>(here && bent.stamp === here.stamp ? { f: here, points: bent.points.map(p => ({ ...p })), picture: bent.picture, shown: fenceShown, marks: [...problems.flatMap(p => p.at ? [p.at] : []), ...crossed.map(c => c.at)] } : null)
+
   const PARK = 'the-park'
   const parkRules = $derived(rulesOf(undefined))
   const whole = $derived<ListGroup[]>(!parkRules.length ? [] : [{
@@ -155,6 +296,11 @@
 
   function select(id: string | null, fromList = false) {
     if (id === PARK) id = null
+    if (onFence(id)) {
+      selected = id; note = ''; mode = 'move'
+      if (fromList) { fenceShown = true; if (id !== FENCE && !view?.inView(id!)) view?.look(id!) }
+      return
+    }
     selected = id
     note = ''
     const k = id ? kindOf(id) : undefined
@@ -204,20 +350,22 @@
 
   const adds = $derived<Action[]>(kinds.map(k => ({ id: 'add-' + k.id, label: `Add ${k.name}`, can: canAdd(k), run: () => add(k) })))
   const actions = $derived.by<Action[]>(() => {
-    const k = kind, i = item
-    const pick = no('Select one first, in the list or in the park.')
+    const k = kind, i = item, walls = onFence(selected)
+    const pick = no(walls ? 'A park has one fence. It can be moved, raised and changed.' : 'Select one first, in the list or in the park.')
     const model = k && i ? modelsOf(k, i, place)[0] : undefined
     const back = k ? [k] : park.kinds.filter(differs)
-    const sets = k ? [] : parkRules.filter(s => s.changed)
-    const restorable = !editable.ok ? editable
+    const sets = k || walls ? [] : parkRules.filter(s => s.changed)
+    if (walls) back.length = 0
+    const line = fence?.changed && (walls || !k)
+    const restorable = walls && fence && !fence.edit.ok ? fence.edit : !walls && !editable.ok ? editable
       : count ? no('Save or cancel your edits first.')
-      : back.some(differs) || sets.length ? YES
-      : no(k ? `The ${k.plural.toLowerCase()} are as in the original game.` : 'Everything here is as in the original game.')
+      : back.some(differs) || sets.length || line ? YES
+      : no(walls ? 'The fence is as in the original game.' : k ? `The ${k.plural.toLowerCase()} are as in the original game.` : 'Everything here is as in the original game.')
     return [
       { id: 'duplicate', label: 'Duplicate', can: k && i ? canAdd(k) : pick, run: () => duplicate(k!, i!) },
       { id: 'replace', label: 'Replace model', can: model ? YES : k ? no('It has no model of its own.') : pick, title: 'Opens the file its model is in, where you can put in your own', run: () => go('file', model!.file) },
       { id: 'delete', label: 'Delete', danger: true, can: k && i ? canDelete(k) : pick, run: () => remove(k!, i!) },
-      { id: 'restore', label: k ? `Restore ${k.plural}` : 'Restore all', can: restorable, title: 'Puts back what the original game has', run: () => restore([...back, ...sets].map(x => x.id)) },
+      { id: 'restore', label: walls ? 'Restore the fence' : k ? `Restore ${k.plural}` : 'Restore all', can: restorable, title: 'Puts back what the original game has', run: () => restore([...back, ...sets].map(x => x.id), !!line) },
     ]
   })
 
@@ -260,27 +408,35 @@
     busy = true; err = ''; note = ''
     const k = kind, at = place
     try {
-      const out: ParkDrafts = { kinds: {}, rules: {} }
+      const out: ParkDrafts = { kinds: {}, rules: {}, fence: fenceEdits ? $state.snapshot(bent) : null }
       for (const x of park.kinds) if (changesOf(x)) out.kinds[x.id] = drafts[x.id].map(i => ({ from: i.from, pos: i.pos, rot: i.rot, scale: i.scale, fields: i.fields, area: reshaped(i) ? areaOf(i) : null }))
       for (const s of park.rules) { const r = rulesChanged(s); if (Object.keys(r).length) out.rules[s.id] = r }
       onpark(await api.savePark(stadium.id, park.stamp, out))
-      selected = k && at >= 0 ? `${k.id}:${at}` : null
+      if (!onFence(selected)) selected = k && at >= 0 ? `${k.id}:${at}` : null
+      if (out.fence) await readFence()
       await app.edited()
       note = 'Saved.'
       return true
-    } catch (e: any) { err = e.message; return false } finally { busy = false }
+    } catch (e: any) { err = e.message; if (fenceEdits) await readFence(); return false } finally { busy = false }
   }
   function cancel() {
+    if (fence) bent = startFence(fence)
     drafts = start(park)
     rules = startRules(park)
-    if (selected && !find(selected)) selected = null
+    if (selected && !find(selected) && !onFence(selected)) selected = null
     err = ''; note = ''
   }
-  async function restore(ids: string[]) {
+  async function restore(ids: string[], line: boolean) {
     if (busy) return
     busy = true; err = ''; note = ''
     try {
-      onpark(await api.restorePark(stadium.id, ids))
+      // both are one step for Undo
+      const both = line && ids.length
+      if (both) await api.undoJoin(`Restore ${stadium.name}`)
+      try {
+        if (ids.length) onpark(await api.restorePark(stadium.id, ids))
+        if (line) { await api.restoreFence(stadium.id); await readFence() }
+      } finally { if (both) await api.undoEnd() }
       await app.edited()
       note = 'Restored.'
     } catch (e: any) { err = e.message } finally { busy = false }
@@ -317,10 +473,11 @@
 <div class="actions"><ActionBar actions={adds} /><ActionBar {actions} /></div>
 
 <div class="frame"><div class="editor">
-  <div class="side list"><PartList groups={[...whole, ...groups]} selected={selected ?? PARK} onselect={id => select(id, true)} ontoggle={g => (hidden[g] = !hidden[g])} /></div>
+  <div class="side list"><PartList groups={[...whole, ...fenceGroups, ...groups]} selected={selected ?? PARK} onselect={id => select(id, true)} ontoggle={g => { if (g === 'fence') fenceShown = !fenceShown; else hidden[g] = !hidden[g] }} /></div>
   <div class="middle">
     <ParkScene bind:this={view} bind:legend bind:names {entry} {items} {scenery} points={park.points} {layers} {selected} {animate} {lit}
-      mode={kind?.edit.ok ? mode : null} height={!!kind?.height.ok} turn={!!kind?.turn.ok}
+      fence={sceneFence} onfence={drag}
+      mode={onFence(selected) ? (here?.edit.ok ? 'move' : null) : kind?.edit.ok ? mode : null} height={!!kind?.height.ok} turn={!!kind?.turn.ok}
       onselect={id => select(id)} onkey={key}
       onmove={(id, pos, rot) => { const i = find(id); if (i) { i.pos = pos; i.rot = rot } }}
       oncorner={(id, n, at) => { const i = find(id); if (i) setCorner(i, n, at) }} />
@@ -332,6 +489,8 @@
           {#if item.area.length}<button class="chip" class:on={mode === 'area'} onclick={() => (mode = 'area')}>Area</button>{/if}
         {/if}
         <button class="chip" onclick={() => view?.look(item!.id)}>Look at it</button>
+      {:else if here && onFence(selected)}
+        <button class="chip" onclick={() => view?.look(selected!)}>Look at it</button>
       {/if}
       <span class="push"></span>
       <button class="chip" onclick={() => view?.above()}>From above</button>
@@ -342,6 +501,9 @@
     {#if kind && item}
       <Inspector title={kind.names.length ? nameOf(kind, item, place) : `${kind.name} ${place + 1}`} help={kind.help} {rows} />
       {#if !kind.height.ok}<p class="dim small">{kind.height.why}</p>{/if}
+    {:else if here && selected && onFence(selected)}
+      <Inspector title={fenceName(here, selected)} help={fenceHelp} rows={fenceRows} />
+      {#if !here.edit.ok}<p class="small">{here.edit.why}</p>{/if}
     {:else}
       {#if !editable.ok}<p class="small">{editable.why}</p>{/if}
       <p class="dim small">Click something in the park or in the list to {editable.ok ? 'move it or change it' : 'see where it is'}.</p>
@@ -352,6 +514,14 @@
     {/if}
   </div>
 </div></div>
+
+{#if problems.length || crossed.length}
+  <ul class="problems small">
+    {#each problems as p}<li>{p.text}.</li>{/each}
+    {#each crossed as c (c.id)}<li><button class="link" onclick={() => select(c.id, true)}>{c.name}</button> {c.text}.</li>{/each}
+  </ul>
+  {#if crossed.length}<button class="chip" onclick={along}>Move {crossed.length > 1 ? 'them' : 'it'} along with the fence</button>{/if}
+{/if}
 
 <div class="savebar" role="status">
   {#if count}
@@ -376,6 +546,8 @@
   .over { position: absolute; inset: 8px 8px auto 8px; display: flex; gap: 6px; flex-wrap: wrap; pointer-events: none; }
   .over .chip { pointer-events: auto; opacity: .92; }
   .push { flex: 1; }
+  .problems { margin: 8px 0; padding-left: 18px; color: var(--warn); }
+  .problems .link { padding: 0; border: 0; background: none; color: inherit; text-decoration: underline; }
   .savebar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 8px; min-height: 34px; }
   .frame { container-type: inline-size; }
   @container (max-width: 960px) {

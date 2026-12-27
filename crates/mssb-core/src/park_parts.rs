@@ -44,14 +44,14 @@ pub struct Can {
 }
 
 impl Can {
-    fn yes() -> Can {
+    pub fn yes() -> Can {
         Can {
             ok: true,
             ..Can::default()
         }
     }
 
-    fn no(why: impl Into<String>, needs: Option<&'static str>) -> Can {
+    pub fn no(why: impl Into<String>, needs: Option<&'static str>) -> Can {
         Can {
             ok: false,
             why: Some(why.into()),

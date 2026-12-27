@@ -1,5 +1,6 @@
 <script lang="ts">
   // The parts of an asset, in groups. Up and Down move the selection.
+  import { tick, untrack } from 'svelte'
   import type { ListGroup } from './parts'
 
   let { groups, selected, onselect, ontoggle }: {
@@ -11,6 +12,7 @@
 
   let root = $state<HTMLElement>()
   let closed = $state<Record<string, boolean>>({})
+  const shut = (g: ListGroup) => closed[g.id] ?? !!g.closed
 
   const itemEl = (id: string) =>
     Array.from(root?.querySelectorAll<HTMLElement>('[data-id]') ?? []).find(el => el.dataset.id === id)
@@ -19,14 +21,17 @@
   $effect(() => {
     const id = selected
     if (!id || !root) return
-    itemEl(id)?.scrollIntoView({ block: 'nearest' })
+    // or in a group that is closed
+    const within = untrack(() => groups.find(g => shut(g) && g.items.some(i => i.id === id)))
+    if (within) closed[within.id] = false
+    tick().then(() => itemEl(id)?.scrollIntoView({ block: 'nearest' }))
   })
 
   function arrows(e: KeyboardEvent, from: string) {
     if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
     e.preventDefault()
     // only the items that are open, in the order they are shown
-    const ids = groups.flatMap(g => closed[g.id] ? [] : g.items.map(i => i.id))
+    const ids = groups.flatMap(g => shut(g) ? [] : g.items.map(i => i.id))
     const at = ids.indexOf(from)
     const next = ids[Math.min(Math.max(at + (e.key === 'ArrowDown' ? 1 : -1), 0), ids.length - 1)]
     if (next === undefined || next === from) return
@@ -40,8 +45,8 @@
   {#each groups as g (g.id)}
     <section>
       <div class="head">
-        <button class="fold" aria-expanded={!closed[g.id]} onclick={() => (closed[g.id] = !closed[g.id])}>
-          <span class="chev" class:shut={closed[g.id]} aria-hidden="true">▾</span>
+        <button class="fold" aria-expanded={!shut(g)} onclick={() => (closed[g.id] = !shut(g))}>
+          <span class="chev" class:shut={shut(g)} aria-hidden="true">▾</span>
           <span class="gname">{g.name}</span>
           {#if g.count}<span class="dim small count">{g.count}</span>{/if}
           {#if g.changed}<span class="dot" title="changed"></span>{/if}
@@ -62,7 +67,7 @@
           </button>
         {/if}
       </div>
-      {#if !closed[g.id]}
+      {#if !shut(g)}
         {#each g.items as it (it.id)}
           <button
             class="item"
@@ -89,8 +94,8 @@
   .head { display: flex; align-items: center; gap: 4px; padding: 6px 4px 4px 2px; }
   .fold { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; background: none; border: none; padding: 2px 4px; color: var(--fg); font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; text-align: left; }
   .fold:hover { border: none; color: var(--acc); }
-  .gname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-  .count { white-space: nowrap; }
+  .gname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 0; max-width: calc(100% - 20px); }
+  .count { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-transform: none; letter-spacing: 0; font-weight: 400; }
   .chev { display: inline-block; color: var(--dim); transition: transform .12s; }
   .chev.shut { transform: rotate(-90deg); }
   .dot { display: inline-block; width: 8px; height: 8px; border-radius: 4px; background: #3fb950; flex-shrink: 0; }
