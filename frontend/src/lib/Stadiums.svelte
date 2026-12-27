@@ -1,7 +1,7 @@
 <script lang="ts">
   // The stadiums: a gallery, and one park's page with its scene, textures, how the park
   // plays (the game's stadium tables) and files.
-  import { api, urls, kb, type Park, type StadiumDetail, type PropModel } from './api'
+  import { api, urls, kb, type EntryDetail, type Park, type StadiumDetail, type PropModel } from './api'
   import { app } from './state.svelte'
   import { to, router } from './router.svelte'
   import CopyDialog, { type Pick } from './CopyDialog.svelte'
@@ -61,6 +61,15 @@
   })
 
   const shownFile = $derived(d ? d.files.find(f => f.entry === entry) ?? null : null)
+  // the textures of the shown file. The list and the version its pictures are asked for with
+  // change together: after a copy, the old list can have more than the new file
+  let textures = $state.raw<{ entry: number; version: number; list: EntryDetail['textures'] } | null>(null)
+  let texAsk = 0
+  $effect(() => {
+    const id = entry, version = app.version, my = ++texAsk
+    if (id === null) { textures = null; return }
+    api.entry(id).then(e => { if (my === texAsk) textures = { entry: id, version, list: e.textures } }, () => { if (my === texAsk) textures = null })
+  })
   const shownProp = $derived(d ? d.props.find(p => p.entry === entry) ?? null : null)
   const shown = $derived(shownFile ?? shownProp)
   // what the scene draws of the prop pack: models the pack places itself and the copies game.rel
@@ -202,18 +211,18 @@
       {#if entry !== null && shown}
         <section class="block">
           <h2>Textures</h2>
-          {#await (app.undos, api.entry(entry))}
+          {#if textures?.entry !== entry}
             <div class="dim">loading…</div>
-          {:then e}
+          {:else}
             <div class="texgrid">
-              {#each e.textures as t}
+              {#each textures.list as t}
                 <a class="tex" href={to('file', entry)} title={`#${t.n} ${t.width}×${t.height} ${t.fmt}`}>
-                  <div class="checker"><img loading="lazy" src={urls.tex(entry, t.n) + '&v=' + app.version} alt="" style="max-width:128px;max-height:128px"></div>
+                  <div class="checker"><img loading="lazy" src={urls.tex(entry, t.n) + '&v=' + textures.version} alt="" style="max-width:128px;max-height:128px"></div>
                   <span class="dim small">{t.width}×{t.height} {t.fmt}</span>
                 </a>
               {/each}
             </div>
-          {/await}
+          {/if}
         </section>
       {/if}
 
