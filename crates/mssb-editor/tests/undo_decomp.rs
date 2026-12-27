@@ -116,6 +116,14 @@ fn every_step_goes_back_and_forward() {
     assert_eq!(back["changed"], json!(false));
     was.push(now());
 
+    // three tables of a park in two source files, in one step
+    let path = "/api/stadiums/1/parts";
+    let park = send("GET", path, "", Vec::new());
+    let rules = json!({"bounce": {"up-first": 0.8, "wall": 0.5}, "thwomp-falls": {"2": 2.5}});
+    let made = post(path, &json!({"stamp": park["stamp"], "rules": rules}));
+    assert_eq!(made["rules"][0]["changed"], json!(true));
+    was.push(now());
+
     let same = |i: usize, when: &str| {
         let (a, b) = (now(), &was[i]);
         let names = |m: &BTreeMap<PathBuf, Vec<u8>>| m.keys().cloned().collect::<Vec<_>>();

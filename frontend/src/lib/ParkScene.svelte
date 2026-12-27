@@ -1,6 +1,14 @@
 <script lang="ts" module>
   /** A thing drawn in the park: every model of `urls` at one place. */
-  export interface SceneItem { id: string; urls: string[]; pos: number[]; rot: number; scale: number[]; area: number[][] }
+  export interface SceneItem { id: string; urls: string[]; pos: number[]; rot: number; scale: number[]; area: number[][]; areaBad: boolean; aims: SceneAim[] }
+  /** Directions it throws in: degrees with the clock from straight out, seen from above. */
+  export interface SceneAim { from: number; spread: number; reach: number; colour: number }
+  /** The corners of an area as one goes around it, whatever their own order. */
+  export function around(area: number[][]): number[][] {
+    const mid = [0, 1].map(n => area.reduce((t, c) => t + c[n], 0) / area.length)
+    const turn = (c: number[]) => Math.atan2(c[1] - mid[1], c[0] - mid[0])
+    return [...area].sort((a, b) => turn(a) - turn(b))
+  }
   /** What of the park is drawn. */
   export interface Layers { field: boolean; ground: boolean; foul: boolean; scenery: boolean; points: boolean }
 </script>
@@ -18,14 +26,14 @@
   import { modelLoader } from './layers'
   import { collisionMesh, disposeScene, dress, FlyCamera, isGlare, isSky, nearPlane, type CollisionJson, type TagLegend } from './scene3d'
 
-  let { entry, items, scenery = [], points = [], layers, selected, mode, height, turn, animate = true, lit = true, legend = $bindable([]), names = $bindable({}), onselect, onmove, onkey }: {
+  let { entry, items, scenery = [], points = [], layers, selected, mode, height, turn, animate = true, lit = true, legend = $bindable([]), names = $bindable({}), onselect, onmove, oncorner, onkey }: {
     entry: number
     items: SceneItem[]
     scenery?: string[]              // models that stand where their file puts them
     points?: ParkPoint[]
     layers: Layers
     selected: string | null
-    mode: 'move' | 'turn' | null    // which handles the selected thing has
+    mode: 'move' | 'turn' | 'area' | null    // which handles the selected thing has
     height: boolean                 // whether it can be moved up and down
     turn: boolean
     animate?: boolean
@@ -34,6 +42,7 @@
     names?: Record<string, string>
     onselect: (id: string | null) => void
     onmove: (id: string, pos: number[], rot: number) => void
+    oncorner?: (id: string, n: number, at: number[]) => void   // a corner of its area was dragged
     onkey?: (e: KeyboardEvent) => void
   } = $props()
 
@@ -47,10 +56,12 @@
   let renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera, controls: OrbitControls, gizmo: TransformControls
   const scene = new THREE.Scene()
   const thingsRoot = new THREE.Group(), sceneryRoot = new THREE.Group(), pointsRoot = new THREE.Group()
+  const cornersRoot = new THREE.Group(), aimsRoot = new THREE.Group()
   let field = $state.raw<THREE.Object3D | null>(null)
   let ground = $state.raw<THREE.Group | null>(null), foul = $state.raw<THREE.Group | null>(null)
   let alive = true
   let dragging = false
+  let corner = $state<number | null>(null)   // the corner being dragged
 
   /** One thing in the scene. Its models are children, and its outline is as large as they are. */
   class Holder {
@@ -82,6 +93,7 @@
     renderer.setPixelRatio(devicePixelRatio)
     scene.background = new THREE.Color(0x101216)
     camera = new THREE.PerspectiveCamera(45, 1, 0.1, 100000)
+    canvas.addEventListener('pointerdown', grab)   // before the camera's, which it can hold back
     controls = new OrbitControls(camera, canvas)
     controls.zoomToCursor = true
     controls.zoomSpeed = 1.4
@@ -90,7 +102,7 @@
     // a soft ambient plus a headlight riding on the camera, for the lit materials
     scene.add(new THREE.AmbientLight(0xffffff, 1.6))
     const head = new THREE.DirectionalLight(0xffffff, 1.8); head.position.set(0.3, 0.6, 1); camera.add(head); scene.add(camera)
-    scene.add(thingsRoot, sceneryRoot, pointsRoot)
+    scene.add(thingsRoot, sceneryRoot, pointsRoot, cornersRoot, aimsRoot)
     gizmo = new TransformControls(camera, canvas)
     gizmo.setSize(0.9)
     scene.add(gizmo.getHelper())
@@ -241,11 +253,8 @@
       h.group.scale.fromArray(it.scale)
       if (h.area) { thingsRoot.remove(h.area); h.area.geometry.dispose(); h.area = null }
       if (it.area.length === 4) {
-        // the game doesn't keep the corners in one order: go around the middle
-        const mid = [0, 1].map(n => it.area.reduce((t, c) => t + c[n], 0) / 4)
-        const turn = (c: number[]) => Math.atan2(c[1] - mid[1], c[0] - mid[0])
-        const at = [...it.area].sort((a, b) => turn(a) - turn(b)).map(c => new THREE.Vector3(c[0], 0.3, c[1]))
-        h.area = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(at), new THREE.LineBasicMaterial({ color: 0xe6b450, depthTest: false, transparent: true }))
+        const at = around(it.area).map(c => new THREE.Vector3(c[0], 0.3, c[1]))
+        h.area = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(at), new THREE.LineBasicMaterial({ color: it.areaBad ? 0xff5a4f : 0xe6b450, depthTest: false, transparent: true }))
         h.area.renderOrder = 3e5
         thingsRoot.add(h.area)
       }
@@ -258,11 +267,78 @@
     void items
     for (const [id, h] of holders) if (h.outline) h.outline.visible = id === selected
     const h = selected ? holders.get(selected) : undefined
-    if (!h || !mode || (mode === 'turn' && !turn)) { gizmo.detach(); return }
+    if (!h || !mode || mode === 'area' || (mode === 'turn' && !turn)) { gizmo.detach(); return }
     gizmo.setMode(mode === 'turn' ? 'rotate' : 'translate')
     gizmo.showX = gizmo.showZ = mode === 'move'
     gizmo.showY = mode === 'turn' || height
     if (gizmo.object !== h.group) gizmo.attach(h.group)
+  })
+
+  // the corners of the selected thing's area
+  function round(text: string) {
+    const c = document.createElement('canvas'); c.width = c.height = 64
+    const x = c.getContext('2d')!
+    x.beginPath(); x.arc(32, 32, 27, 0, 7)
+    x.fillStyle = '#e6b450'; x.fill()
+    x.lineWidth = 6; x.strokeStyle = '#101216'; x.stroke()
+    x.fillStyle = '#101216'; x.font = '700 32px system-ui, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'
+    x.fillText(text, 32, 34)
+    const map = new THREE.CanvasTexture(c); map.colorSpace = THREE.SRGBColorSpace
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map, depthTest: false, sizeAttenuation: false }))
+    s.scale.set(0.04, 0.04, 1); s.renderOrder = 5e5
+    return s
+  }
+  for (let n = 1; n <= 4; n++) cornersRoot.add(round(String(n)))
+  $effect(() => {
+    const it = mode === 'area' ? items.find(i => i.id === selected) : undefined
+    cornersRoot.visible = it?.area.length === 4
+    if (cornersRoot.visible) it!.area.forEach((c, n) => cornersRoot.children[n].position.set(c[0], 0.3, c[1]))
+  })
+  const flat = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.3)
+  function cornerAt(e: PointerEvent): number {
+    if (!cornersRoot.visible) return -1
+    const r = canvas.getBoundingClientRect()
+    return cornersRoot.children.findIndex(c => {
+      const p = c.position.clone().project(camera)
+      return p.z < 1 && Math.hypot(r.left + (p.x + 1) / 2 * r.width - e.clientX, r.top + (1 - p.y) / 2 * r.height - e.clientY) < 15
+    })
+  }
+  function grab(e: PointerEvent) {
+    const n = e.button === 0 ? cornerAt(e) : -1
+    if (n < 0) return
+    corner = n
+    controls.enabled = false
+    canvas.setPointerCapture(e.pointerId)
+  }
+  function drag(e: PointerEvent) {
+    if (corner === null) { if (!e.buttons) canvas.style.cursor = cornerAt(e) < 0 ? '' : 'grab'; return }
+    aimRay(e)
+    const at = ray.ray.intersectPlane(flat, new THREE.Vector3())
+    if (at && selected && Math.abs(at.x) < 500 && Math.abs(at.z) < 500) oncorner?.(selected, corner, [at.x, at.z].map(v => Math.round(v * 100) / 100))
+  }
+  function drop() {
+    if (corner === null) return
+    corner = null
+    controls.enabled = true
+  }
+
+  // where the selected thing throws, as part of a circle on the ground
+  $effect(() => {
+    for (const o of aimsRoot.children) { const m = o as THREE.Mesh; m.geometry.dispose(); (m.material as THREE.Material).dispose() }
+    aimsRoot.clear()
+    const it = items.find(i => i.id === selected)
+    for (const a of it?.aims ?? []) {
+      const steps = Math.max(2, Math.ceil(a.spread / 5))
+      const rim = Array.from({ length: steps + 1 }, (_, n) => {
+        const t = (a.from + a.spread * n / steps) * DEG
+        return new THREE.Vector3(Math.sin(t) * a.reach, 0, -Math.cos(t) * a.reach)
+      })
+      const fan = rim.slice(1).flatMap((p, n) => [new THREE.Vector3(), rim[n], p])
+      const look = { color: a.colour, depthTest: false, transparent: true }
+      const face = new THREE.Mesh(new THREE.BufferGeometry().setFromPoints(fan), new THREE.MeshBasicMaterial({ ...look, opacity: 0.28, side: THREE.DoubleSide }))
+      const edge = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), ...rim, new THREE.Vector3()]), new THREE.LineBasicMaterial(look))
+      for (const o of [face, edge]) { o.position.set(it!.pos[0], 0.2, it!.pos[2]); o.renderOrder = 3e5; aimsRoot.add(o) }
+    }
   })
 
   function moved() {
@@ -280,13 +356,16 @@
   // a click, as opposed to the drag that turns the view
   let down: { x: number; y: number; gizmo: boolean } | null = null
   const ray = new THREE.Raycaster()
+  function aimRay(e: PointerEvent) {
+    const r = canvas.getBoundingClientRect()
+    ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2), camera)
+  }
   const seen = (o: THREE.Object3D | null): boolean => !o || (o.visible && seen(o.parent))
   function pick(e: PointerEvent) {
     const d = down
     down = null
     if (!d || d.gizmo || e.button !== 0 || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 4) return
-    const r = canvas.getBoundingClientRect()
-    ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2), camera)
+    aimRay(e)
     const first = (o: THREE.Object3D, ok: (x: THREE.Object3D) => boolean) =>
       ray.intersectObject(o, true).find(h => (h.object as THREE.Mesh).isMesh && seen(h.object) && ok(h.object))
     const hit = first(thingsRoot, () => true)
@@ -345,8 +424,9 @@
 
 <div class="view">
   <canvas bind:this={canvas} aria-label="The park in 3D"
-    onpointerdown={e => (down = { x: e.clientX, y: e.clientY, gizmo: dragging || !!gizmo?.axis })}
-    onpointerup={pick} onkeydown={onkey}></canvas>
+    onpointerdown={e => (down = { x: e.clientX, y: e.clientY, gizmo: dragging || corner !== null || !!gizmo?.axis })}
+    onpointermove={drag} onpointercancel={drop}
+    onpointerup={e => { drop(); pick(e) }} onkeydown={onkey}></canvas>
   {#if msg}<span class="msg dim small">{msg}</span>{/if}
 </div>
 

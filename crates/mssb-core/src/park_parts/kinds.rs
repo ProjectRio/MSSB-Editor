@@ -42,6 +42,73 @@ pub(super) struct FieldDef {
     pub layout: Option<&'static str>,
 }
 
+/// A number of each one, with the values it can have.
+pub(super) struct NumDef {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub col: &'static str,
+    pub unit: &'static str,
+    pub min: f64,
+    pub max: f64,
+    pub step: f64,
+}
+
+/// How the code reads the two numbers that say where something is thrown.
+#[derive(Clone, Copy)]
+pub(super) enum Way {
+    /// Whole degrees from the right of the field, against the clock.
+    Fireball,
+    /// Degrees from straight out, with the clock. The second can be less than 0.
+    Sandstorm,
+    /// Degrees from home plate, against the clock.
+    Plant,
+}
+
+/// Where one throws a ball or flies to. The game picks a direction between two.
+pub(super) struct AimDef {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub start: &'static str,
+    pub spread: &'static str,
+    pub way: Way,
+    /// The least the spread can be. The code divides by it for some.
+    pub least: f64,
+    /// How long to draw it. Not how far a ball goes.
+    pub reach: f64,
+}
+
+/// Which of a table's values a rule is.
+#[derive(Clone, Copy)]
+pub(super) enum At {
+    One(usize),
+    /// This column of the park's row, in a table with this many. The European version has the
+    /// table twice, for 50 and 60 Hz.
+    Park(usize, usize),
+}
+
+/// A number that holds for all of a kind, or for the park.
+pub(super) struct RuleDef {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub table: &'static str,
+    pub at: At,
+    pub unit: &'static str,
+    pub min: f64,
+    pub max: f64,
+    pub step: f64,
+}
+
+pub(super) struct RulesDef {
+    pub id: &'static str,
+    pub name: &'static str,
+    /// The kind it is about. None for the park.
+    pub kind: Option<&'static str>,
+    pub help: &'static str,
+    /// What of it is in the code, where a number can't reach it.
+    pub code: &'static str,
+    pub rules: &'static [RuleDef],
+}
+
 pub(super) struct KindDef {
     pub id: &'static str,
     pub name: &'static str,
@@ -71,6 +138,8 @@ pub(super) struct KindDef {
     pub with: With,
     pub model: Model,
     pub fields: &'static [FieldDef],
+    pub numbers: &'static [NumDef],
+    pub aims: &'static [AimDef],
 }
 
 const POS: [&str; 3] = ["pos.x", "pos.y", "pos.z"];
@@ -99,6 +168,8 @@ const PLAIN: KindDef = KindDef {
     with: With::Nothing,
     model: Model::All(&[]),
     fields: &[],
+    numbers: &[],
+    aims: &[],
 };
 
 const PANELS: &[(f64, &str)] = &[
@@ -136,7 +207,9 @@ const fn wall_panel(table: usize, layout: &'static str) -> FieldDef {
 const GROUND_PANEL: KindDef = KindDef {
     name: "Ground panel",
     plural: "Ground panels",
-    help: "Each number of players has its own set.",
+    help:
+        "Each number of players has its own set. The floor has a hole under each, which shows once \
+           the panel is moved.",
     turn: Some((0, "rotY", false)),
     height: false,
     ends: Ends::Type(27.0),
@@ -214,6 +287,15 @@ pub(super) static KINDS: [&[KindDef]; 7] = [
             max: 10,
             most: "The game has room for 10 fireballs.",
             model: Model::All(&[8]),
+            aims: &[AimDef {
+                id: "aim",
+                label: "Flies",
+                start: "launchAngleBase",
+                spread: "launchAngleSpread",
+                way: Way::Fireball,
+                least: 1.0,
+                reach: 12.0,
+            }],
             ..PLAIN
         },
         KindDef {
@@ -270,6 +352,35 @@ pub(super) static KINDS: [&[KindDef]; 7] = [
             max: 5,
             most: "The game has room for 5 sandstorms.",
             model: Model::All(&[11]),
+            numbers: &[NumDef {
+                id: "spin",
+                label: "Spin",
+                col: "spinSpeed",
+                unit: "°/frame",
+                min: 0.1,
+                max: 45.0,
+                step: 0.5,
+            }],
+            aims: &[
+                AimDef {
+                    id: "right",
+                    label: "Throws, turning right",
+                    start: "releaseBaseForward",
+                    spread: "releaseSpanForward",
+                    way: Way::Sandstorm,
+                    least: 0.0,
+                    reach: 25.0,
+                },
+                AimDef {
+                    id: "left",
+                    label: "Throws, turning left",
+                    start: "releaseBaseBackward",
+                    spread: "releaseSpanBackward",
+                    way: Way::Sandstorm,
+                    least: 0.0,
+                    reach: 25.0,
+                },
+            ],
             ..PLAIN
         },
         KindDef {
@@ -314,6 +425,15 @@ pub(super) static KINDS: [&[KindDef]; 7] = [
         most: "The game has room for 10 Piranha Plants.",
         with: With::GroupIsRow,
         model: Model::All(&[2]),
+        aims: &[AimDef {
+            id: "aim",
+            label: "Spits",
+            start: "spitAngleBase",
+            spread: "spitAngleRange",
+            way: Way::Plant,
+            least: 1.0,
+            reach: 15.0,
+        }],
         ..PLAIN
     }],
     &[KindDef {
@@ -457,6 +577,190 @@ pub(super) static KINDS: [&[KindDef]; 7] = [
             least: "The sign has 7 letters.",
             model: Model::Row(&[&[34], &[37], &[40], &[43], &[46], &[49], &[52]]),
             ..PLAIN
+        },
+    ],
+];
+
+const fn rule(id: &'static str, label: &'static str, table: &'static str, n: usize) -> RuleDef {
+    RuleDef {
+        id,
+        label,
+        table,
+        at: At::One(n),
+        unit: "×",
+        min: 0.0,
+        max: 2.0,
+        step: 0.05,
+    }
+}
+
+const fn speed(id: &'static str, label: &'static str, table: &'static str, n: usize) -> RuleDef {
+    RuleDef {
+        unit: "m/frame",
+        min: 0.01,
+        max: 20.0,
+        step: 0.5,
+        ..rule(id, label, table, n)
+    }
+}
+
+const fn bounce(id: &'static str, label: &'static str, col: usize) -> RuleDef {
+    RuleDef {
+        at: At::Park(col, 5),
+        ..rule(id, label, "ballBounceConstants", 0)
+    }
+}
+
+const fn pad(id: &'static str, label: &'static str, col: usize) -> RuleDef {
+    rule(id, label, "toyFieldPadBounceConstants", col)
+}
+
+const BOUNCE: RulesDef = RulesDef {
+    id: "bounce",
+    name: "Ball bounce",
+    kind: None,
+    help: "How much of its speed the ball keeps. 1 keeps all of it, 0 stops the ball.",
+    code: "",
+    rules: &[
+        bounce("up-first", "Up, first bounce", 0),
+        bounce("up-later", "Up, later bounces", 1),
+        bounce("out-first", "Forward, first bounce", 2),
+        bounce("out-later", "Forward, later bounces", 3),
+        bounce("roll", "Rolling, each frame", 4),
+        RuleDef {
+            at: At::Park(0, 1),
+            ..rule("wall", "Off a wall", "stadiumWallHitSpeedKept", 0)
+        },
+    ],
+};
+
+/// What holds for a whole kind or park, in the order of `KINDS`.
+pub(super) static RULES: [&[RulesDef]; 7] = [
+    &[BOUNCE],
+    &[
+        BOUNCE,
+        RulesDef {
+            id: "thwomp-falls",
+            name: "All Thwomps",
+            kind: Some("thwomps"),
+            help: "For each pitch, every Thwomp gets one of these three speeds.",
+            code: "How close a ball has to come, and how long a Thwomp stays down.",
+            rules: &[
+                speed("1", "Falls at", "thwompFallSpeeds", 0),
+                speed("2", "or at", "thwompFallSpeeds", 1),
+                speed("3", "or at", "thwompFallSpeeds", 2),
+            ],
+        },
+        RulesDef {
+            id: "fireball-flies",
+            name: "All fireballs",
+            kind: Some("fireballs"),
+            help: "Each fireball gets one of these three speeds along the ground.",
+            code: "How high they fly, and how long they wait.",
+            rules: &[
+                RuleDef {
+                    step: 0.01,
+                    max: 2.0,
+                    ..speed("1", "Flies at", "castleFireballSpeeds", 0)
+                },
+                RuleDef {
+                    step: 0.01,
+                    max: 2.0,
+                    ..speed("2", "or at", "castleFireballSpeeds", 1)
+                },
+                RuleDef {
+                    step: 0.01,
+                    max: 2.0,
+                    ..speed("3", "or at", "castleFireballSpeeds", 2)
+                },
+            ],
+        },
+    ],
+    &[BOUNCE],
+    &[
+        BOUNCE,
+        RulesDef {
+            id: "plant-moves",
+            name: "All Piranha Plants",
+            kind: Some("plants"),
+            help: "The game picks one of three each time, for how long a plant takes to come out \
+                   and for how fast it snaps at the ball.",
+            code: "How close a ball has to come, and how often a plant gives a star.",
+            rules: &[
+                RuleDef {
+                    unit: "frames",
+                    min: 1.0,
+                    max: 255.0,
+                    step: 1.0,
+                    ..rule("out-1", "Comes out in", "popUpDurations", 0)
+                },
+                RuleDef {
+                    unit: "frames",
+                    min: 1.0,
+                    max: 255.0,
+                    step: 1.0,
+                    ..rule("out-2", "or in", "popUpDurations", 1)
+                },
+                RuleDef {
+                    unit: "frames",
+                    min: 1.0,
+                    max: 255.0,
+                    step: 1.0,
+                    ..rule("out-3", "or in", "popUpDurations", 2)
+                },
+                RuleDef {
+                    min: 0.1,
+                    max: 5.0,
+                    step: 0.1,
+                    ..rule("snap-1", "Snaps at", "animSpeeds", 0)
+                },
+                RuleDef {
+                    min: 0.1,
+                    max: 5.0,
+                    step: 0.1,
+                    ..rule("snap-2", "or at", "animSpeeds", 1)
+                },
+                RuleDef {
+                    min: 0.1,
+                    max: 5.0,
+                    step: 0.1,
+                    ..rule("snap-3", "or at", "animSpeeds", 2)
+                },
+            ],
+        },
+    ],
+    &[BOUNCE],
+    &[
+        BOUNCE,
+        RulesDef {
+            id: "klaptrap-slows",
+            name: "All Klaptraps",
+            kind: Some("klaptraps"),
+            help: "How much of the speed a fielder keeps for each Klaptrap that hangs on.",
+            code: "How fast a Klaptrap walks and runs.",
+            rules: &[rule(
+                "slow",
+                "Fielder's speed",
+                "klaptrapSpeedMultiplier",
+                0,
+            )],
+        },
+    ],
+    &[
+        BOUNCE,
+        RulesDef {
+            id: "pad-bounce",
+            name: "Bounce on a ground panel",
+            kind: None,
+            help: "The same as Ball bounce, for a ball that lands on a ground panel.",
+            code: "",
+            rules: &[
+                pad("up-first", "Up, first bounce", 0),
+                pad("up-later", "Up, later bounces", 1),
+                pad("out-first", "Forward, first bounce", 2),
+                pad("out-later", "Forward, later bounces", 3),
+                pad("roll", "Rolling, each frame", 4),
+            ],
         },
     ],
 ];

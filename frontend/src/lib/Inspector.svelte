@@ -70,7 +70,16 @@
     {#if help}<p class="help dim small">{help}</p>{/if}
   </div>
 
+  <div class="rows">
   {#each rows as r (`${title}\n${r.id}`)}
+    {#if r.kind === 'head'}
+      <div class="head">
+        <b>{#if r.colour}<i style="background:{r.colour}"></i>{/if}{r.label}</b>
+        {#if r.note}<p class="help dim small">{r.note}</p>{/if}
+        {#if r.warn}<p class="help warn small" role="status">{r.warn}</p>{/if}
+        {#if r.code}<p class="help dim small"><span class="badge">Code mod</span> {r.code}</p>{/if}
+      </div>
+    {:else}
     <div class="field">
       <span class="lab" class:dim={r.kind === 'text'}>{r.label}</span>
 
@@ -84,7 +93,7 @@
             aria-label={r.label}
             aria-invalid={bad[key(r)] ? 'true' : undefined}
             disabled={!r.can.ok}
-            title={r.can.ok ? undefined : (r.can.why ?? undefined)}
+            title={r.can.ok ? (r.min !== undefined && r.max !== undefined ? `${r.min} to ${r.max}` : undefined) : (r.can.why ?? undefined)}
             value={key(r) in drafts ? drafts[key(r)] : fmt(r.value)}
             oninput={(e) => typed(r, e.currentTarget.value)}
             onkeydown={(e) => {
@@ -113,7 +122,9 @@
         <span class="txt">{r.value}</span>
       {/if}
     </div>
+    {/if}
   {/each}
+  </div>
 
   {#if children}{@render children()}{/if}
 </div>
@@ -123,6 +134,10 @@
   .top { margin-bottom: 4px; }
   .top b { font-size: 14px; overflow-wrap: anywhere; }
   .help { margin: 2px 0 0; }
+  /* one column at the side, more when it lies below the park */
+  .rows { display: grid; grid-template-columns: repeat(auto-fill, minmax(205px, 1fr)); gap: 6px 24px; }
+  .head { grid-column: 1 / -1; margin-top: 6px; padding-top: 8px; border-top: 1px solid var(--line); }
+  .head i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; }
   .field { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 26px; min-width: 0; }
   .lab { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ctl { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }

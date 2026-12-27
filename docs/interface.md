@@ -149,6 +149,31 @@ those tables (`crates/mssb-core/src/park_parts.rs`, `/api/stadiums/<n>/parts`), 
 extracted disc or in a decomp folder's source. Moving a Klaptrap moves its area too, and
 moving a Chain Chomp moves the end of its chain. The wooden post is part of the park's model.
 
+### How the park behaves
+
+With nothing selected, or with *How the ball plays* in the list, the settings are the park's
+own: how much speed the ball keeps when it bounces, rolls or hits a wall. With a thing
+selected they are its place, and below that how it behaves:
+
+| Thing | Of each one | Of all of them |
+|---|---|---|
+| Thwomps | | three fall speeds; the game picks one for each pitch |
+| Fireballs | the directions it flies in | three speeds, picked for each fireball |
+| Sandstorms | how fast it spins, and where it throws the ball for each way of turning | |
+| Piranha Plants | the directions it spits in | how long it takes to come out, how fast it snaps |
+| Klaptraps | the four corners of its area | how much speed a fielder keeps |
+| Ground panels | | how the ball bounces on one, with the park's own settings |
+
+The game picks a direction between two. The page draws them as a part of a circle on the
+ground, and has the first as degrees from straight out, with the clock seen from above. The
+drawn length says nothing about how far the ball goes. A Klaptrap's corners can be dragged
+after pressing *Area*. The game can't use an area that bends inwards. In the original game
+that is so for DK Jungle's third Klaptrap, which keeps to a part of its area.
+
+These are tables too (`RULES` in `crates/mssb-core/src/park_parts/kinds.rs`), saved and
+undone together with the things. What the code decides, such as how close a ball has to come
+to a Thwomp, takes a code mod, and the page names it.
+
 *Scenery* shows the props that the park's prop pack places itself: waves, boats, signs.
 Mario Stadium's boat and palms have a day and a night make, which follow the shown file's
 sky. Picking the pack shows every prop on its own, with only its animations on offer. The

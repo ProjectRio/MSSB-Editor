@@ -399,6 +399,52 @@ fn every_kind_of_edit_can_be_undone() {
     let out = String::from_utf8_lossy(&out).into_owned();
     assert!(status == 400 && out.contains("room for 10"), "{out}");
 
+    // how a park behaves, with what stands in it: one step, and only this park's
+    let jungle = "/api/stadiums/5/parts";
+    let (jungle_was, garden_was) = (get_json(jungle), get_json("/api/stadiums/4/parts"));
+    let mut klaptraps = jungle_was["kinds"].as_array().unwrap().iter();
+    let klaptraps = klaptraps.find(|k| k["id"] == "klaptraps").unwrap();
+    let mut klaptraps = klaptraps["parts"].as_array().unwrap().clone();
+    for k in &mut klaptraps {
+        k["from"] = k["row"].take();
+        k["area"] = Value::Null;
+    }
+    let area = json!([[-10.0, -66.0], [-12.0, -57.0], [17.0, -58.0], [15.0, -49.0]]);
+    klaptraps[1]["area"] = area.clone();
+    let rules = json!({"bounce": {"up-first": 0.9, "wall": 0.55}, "klaptrap-slows": {"slow": 0.5}});
+    let edit = json!({
+        "stamp": jungle_was["stamp"], "kinds": {"klaptraps": klaptraps}, "rules": rules,
+    });
+    let made = post(jungle, &edit);
+    let rule = |p: &Value, set: &str, id: &str| {
+        let find = |v: &Value, id: &str| {
+            let mut all = v.as_array().unwrap().iter();
+            all.find(|x| x["id"] == id).unwrap().clone()
+        };
+        find(&find(&p["rules"], set)["rules"], id)["value"].clone()
+    };
+    assert_eq!(rule(&made, "bounce", "up-first"), json!(0.9));
+    assert_eq!(rule(&made, "bounce", "wall"), json!(0.55));
+    assert_eq!(rule(&made, "klaptrap-slows", "slow"), json!(0.5));
+    let mut kinds = made["kinds"].as_array().unwrap().iter();
+    let now = kinds.find(|k| k["id"] == "klaptraps").unwrap();
+    assert_eq!(now["parts"][1]["area"], area);
+    let garden = get_json("/api/stadiums/4/parts");
+    assert_eq!(garden["rules"], garden_was["rules"]);
+    // too much, and nothing is written
+    let much = json!({"stamp": made["stamp"], "rules": {"bounce": {"up-first": 9.0, "wall": 0.1}}});
+    let (status, out) = send("POST", jungle, "", much.to_string().into());
+    let out = String::from_utf8_lossy(&out).into_owned();
+    assert!(status == 400 && out.contains("from 0 to 2"), "{out}");
+    assert_eq!(get_json(jungle), made);
+    // only the ball's go back
+    let back = post(&format!("{jungle}/restore"), &json!({"kinds": ["bounce"]}));
+    assert_eq!(
+        rule(&back, "bounce", "wall"),
+        rule(&jungle_was, "bounce", "wall")
+    );
+    assert_eq!(rule(&back, "klaptrap-slows", "slow"), json!(0.5));
+
     // a model from its own export, twice: the file must not grow each time
     let park = id_of("stadium/mario_stadium.dat");
     let field = format!("/api/entry/{park}/model/3");
@@ -557,6 +603,12 @@ fn every_kind_of_edit_can_be_undone() {
     post(&key.replace("table?", "table/restore?"), &json!({}));
     let back = post(&format!("{castle}/restore"), &json!({"kinds": ["thwomps"]}));
     assert_eq!(back["kinds"], castle_was["kinds"]);
+    // the rules about a kind go back with it
+    let back = post(
+        &format!("{jungle}/restore"),
+        &json!({"kinds": ["klaptraps"]}),
+    );
+    assert_eq!(back, jungle_was);
     restore(hands);
     post(&format!("/api/music/restore?track={track}"), &json!({}));
     restore(group);
