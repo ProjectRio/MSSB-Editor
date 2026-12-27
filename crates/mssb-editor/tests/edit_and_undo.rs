@@ -445,6 +445,42 @@ fn every_kind_of_edit_can_be_undone() {
     );
     assert_eq!(rule(&back, "klaptrap-slows", "slow"), json!(0.5));
 
+    // the fielders, who stand in the same places in every park
+    let (first, other) = ("/api/stadiums/0/parts", "/api/stadiums/6/parts");
+    let fielders = |park: &Value, id: &str| -> Value {
+        let mut kinds = park["kinds"].as_array().unwrap().iter();
+        kinds.find(|k| k["id"] == id).unwrap()["parts"].clone()
+    };
+    let was = get_json(first);
+    let mut normal = fielders(&was, "fielders");
+    let mut bunt = fielders(&was, "fielders-bunt");
+    assert_eq!(normal.as_array().unwrap().len(), 9);
+    let draft = |parts: &Value| -> Vec<Value> {
+        let all = parts.as_array().unwrap().iter();
+        all.map(|p| {
+            json!({"from": p["row"], "pos": p["pos"], "rot": p["rot"], "scale": p["scale"],
+                   "fields": {}})
+        })
+        .collect()
+    };
+    normal[3]["pos"] = json!([3.0, 0.0, -30.0]);
+    normal[7]["pos"] = json!([20.0, 0.0, -45.0]);
+    bunt[1]["pos"] = json!([-12.0, 0.0, -14.0]);
+    let edit = json!({"stamp": was["stamp"],
+        "kinds": {"fielders": draft(&normal), "fielders-bunt": draft(&bunt)}});
+    post(first, &edit);
+    let now = get_json(other);
+    assert_eq!(fielders(&now, "fielders"), normal);
+    assert_eq!(fielders(&now, "fielders-bunt"), bunt);
+    let holding = fielders(&now, "fielders-before");
+    assert_eq!(holding, fielders(&was, "fielders-before"));
+    // the pitcher stays on the mound
+    normal[0]["pos"] = json!([3.0, 0.0, -14.0]);
+    let edit = json!({"stamp": get_json(first)["stamp"], "kinds": {"fielders": draft(&normal)}});
+    let (status, out) = send("POST", first, "application/json", edit.to_string().into());
+    let out = String::from_utf8_lossy(&out).into_owned();
+    assert!(status == 400 && out.contains("mound"), "{out}");
+
     // the fence of a park with two files, saved in one step with how the ball plays there
     let yoshi = "/api/stadiums/3/parts";
     let line = "/api/stadiums/3/fence";
@@ -618,7 +654,48 @@ fn every_kind_of_edit_can_be_undone() {
         &wav,
     );
     assert_ne!(get(&format!("/api/entry/{group}/audio/0.wav")), was);
+    // the menus' music is a sound effect that repeats
+    let loop_of = || {
+        let music = get_json("/api/music");
+        let loops = music["loops"].as_array().unwrap();
+        assert_eq!(loops.len(), 4);
+        loops.iter().find(|l| l["id"] == 484).unwrap().clone()
+    };
+    let menu = loop_of();
+    assert_eq!(menu["label"], "Main menu");
+    assert_eq!(
+        (&menu["stereo"], &menu["modified"]),
+        (&json!(true), &json!(false))
+    );
+    let sample = format!("/api/entry/{}/audio/{}", menu["entry"], menu["sample"]);
+    uploaded(
+        &format!("{sample}/replace"),
+        &[("stereo", "1")],
+        "m.wav",
+        &sound(32000, 2.0),
+    );
+    let now = loop_of();
+    assert_eq!(now["modified"], json!(true));
+    // a shorter one leaves as much room as there was, but for padding
+    let room = |l: &Value| l["room"].as_u64().unwrap();
+    assert!(room(&now).abs_diff(room(&menu)) <= 64, "{now} {menu}");
+    post(&format!("{sample}/restore?stereo=1"), &json!({}));
+    assert_eq!(loop_of(), menu);
+
     let music = get_json("/api/music");
+    let song = |n: u64| {
+        let music = get_json("/api/music");
+        let mut all = music["songs"].as_array().unwrap().clone().into_iter();
+        all.find(|s| s["entry"] == json!(songs) && s["n"] == json!(n))
+            .unwrap()
+    };
+    assert_eq!(
+        (&song(3)["modified"], &song(2)["modified"]),
+        (&json!(true), &json!(false))
+    );
+    post(&format!("/api/entry/{songs}/song/3/restore"), &json!({}));
+    assert_eq!(song(3)["modified"], json!(false));
+    song_from_midi(songs);
     let track = music["tracks"].as_array().unwrap()[0]["file"]
         .as_str()
         .unwrap()
@@ -712,6 +789,8 @@ fn every_kind_of_edit_can_be_undone() {
     restore(mario);
     restore(red_toad);
     post(&key.replace("table?", "table/restore?"), &json!({}));
+    let all: Vec<_> = ["fielders", "fielders-bunt"].into();
+    post(&format!("{other}/restore"), &json!({ "kinds": all }));
     let back = post(&format!("{castle}/restore"), &json!({"kinds": ["thwomps"]}));
     assert_eq!(back["kinds"], castle_was["kinds"]);
     // the rules about a kind go back with it
