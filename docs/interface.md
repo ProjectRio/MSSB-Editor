@@ -221,6 +221,21 @@ fielders* shows the bases, the mound and where the fielders start. To replace th
 ground, see [Replacing walls and ground](models.md#replacing-walls-and-ground). How they are
 stored is in [File formats](formats.md#collision).
 
+The foul marks can be seen but not changed, because the game follows them only in part. In
+the original parks they follow the foul lines.
+
+| What happens | What decides fair or foul |
+|---|---|
+| A ball lands in the outfield, or in foul ground | the place |
+| A ball lands in fair ground before the bases, then goes past the mound | the place or the mark: either one makes it foul |
+| A ball in the air hits a wall | the mark |
+| A ball in the air goes into the stands | the mark for a hit on them, then the place or the mark |
+| A fielder touches or catches the ball | the place |
+| What the runners, the fielders the computer plays and the announcer expect | the place, or the angle of the hit |
+
+So a painted outfield would look foul and play fair. The place is compared with lines at 45°
+from home, which are in the code (`foul_checkIfFoul`).
+
 ## The Data view
 
 A file that nothing decodes opens in the Data view. It shows the bytes in rows

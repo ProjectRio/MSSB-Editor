@@ -453,7 +453,7 @@
     ['field', 'Park', "The park's own model"],
     ['scenery', 'Scenery', 'Props that always stand in one place: boats, waves, signs'],
     ['ground', 'Walls and ground', 'What a ball hits, coloured by what it is'],
-    ['foul', 'Foul ground', 'The ground and walls that the park marks as foul'],
+    ['foul', 'Foul ground', "What the park marks as foul. It can't be changed here, because the game calls most fouls from where the ball is"],
     ['points', 'Bases and fielders', 'The bases, the mound and where the fielders start'],
   ]
   const shownLegend = $derived(legend.filter(l => l.tag & 0x80 ? layers.foul : layers.ground))

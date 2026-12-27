@@ -17,8 +17,6 @@ sounds, text and numbers of the game can all be changed. What it leaves out is u
         plants throw the ball, a Klaptrap's area. Built, and waits for a person's test.
   - [ ] The fence: move it, raise it, change its surface, with the problems shown in the park.
         Built, and waits for a person's test.
-  - [ ] Foul ground: see it, and change what the game reads from the park's file. Moving the
-        foul lines themselves takes a code mod.
   - [ ] *Replace with a copy of…* for a park: the model, sky, walls and lights of another one.
         What stands in the park belongs to its slot, so the page has to say what stays.
 - [ ] *Replace with a copy of…* as the name for cloning a character onto a slot, with
@@ -32,6 +30,11 @@ sounds, text and numbers of the game can all be changed. What it leaves out is u
 
 - [ ] **Stadium changes that need code:** more of a thing than its table holds, things from
       another park, hiding a park's own props.
+- [ ] **Moving the foul lines**, as a code mod. The marks in a park's file aren't enough, see
+      [Walls and ground](docs/interface.md#walls-and-ground). The 45° lines are in
+      `foul_checkIfFoul` and `foul_isBallWithin3mFair`, and written out again where a ball
+      lands or rolls near home and where the game predicts a hit. The marks, the poles and
+      the drawn lines have to move with them.
 - [ ] **A stadium or character as an extra one, from a copy.** First find out what it takes:
       rows in many of the code's tables, places on the select screens, and for a character
       more room in the save.
