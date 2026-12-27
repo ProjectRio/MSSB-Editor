@@ -194,10 +194,10 @@
         {#if app.entries.get(id)?.tag !== 'added:sounds'}<label class="btn">Replace… <input type="file" accept={isStream ? 'audio/*,.wav,.mp3,.flac,.ogg,.m4a,.aac,.opus,.wma,.adp' : undefined} hidden disabled={busy} onchange={e => { const el = e.target as HTMLInputElement; replaceRaw(el.files?.[0] ?? null); el.value = '' }}></label>{/if}
       {/if}
       {#if app.canAdd && d.archive === 'ZZZZ.dat'}
-        <button onclick={() => copying = true} title="Adds a second file like this one, for your C code to load">Make a copy…</button>
+        <button onclick={() => copying = true} title="Adds a second file like this one, for your C code to load">Duplicate…</button>
       {/if}
       {#if app.modified.includes(id)}
-        <button class="danger" onclick={restore} disabled={busy}>Restore original</button>
+        <button class="danger" onclick={restore} disabled={busy}>Restore</button>
       {/if}
       {#if d.archive === 'ZZZZ.dat' && !app.canEdit}
         <span class="dim small">{app.game?.writable ? 'Only music can be changed so far.' : 'This game is view only.'} <a href={to('settings')}>Prepare it for editing</a> to replace files.</span>
@@ -286,7 +286,7 @@
   {/if}
 </div>
 {#if copying && d}
-  <AddedDialog title="Make a copy of {app.nameOf(d)}" action="Make the copy" name={d.path.replace(/\.[^./]*$/, '') + '_copy'} onsave={makeCopy} onclose={() => copying = false} />
+  <AddedDialog title="Duplicate {app.nameOf(d)}" action="Make the copy" name={d.path.replace(/\.[^./]*$/, '') + '_copy'} onsave={makeCopy} onclose={() => copying = false} />
 {/if}
 
 <style>

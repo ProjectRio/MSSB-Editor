@@ -220,7 +220,7 @@
   {#if !compact || anyChanged}
     <div class="row toolbar">
       {#if !compact}<button onclick={download}>Download CSV</button>{/if}
-      {#if anyChanged}<button class="danger" onclick={restore} disabled={busy}>Restore originals</button>{/if}
+      {#if anyChanged}<button class="danger" onclick={restore} disabled={busy}>Restore</button>{/if}
     </div>
   {/if}
 

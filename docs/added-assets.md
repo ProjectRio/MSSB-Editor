@@ -13,7 +13,7 @@ one of the game's files to copy, or a file of yours. The new file's page says wh
 game uses it yet, and which line of your code to change.
 
 **All files** has **Add a file…** too, for a PNG picture, a sound, a song or a
-file already in the game's format. **Make a copy…** on the page of one of the game's
+file already in the game's format. **Duplicate…** on the page of one of the game's
 files adds a second file like it, and you can replace the pictures in the copy.
 Songs from MIDI and animations are added [from the page of a song](#songs-from-midi) and
 [from a 3D view](#animations). Added files are in the `added` folder there. Each has a page with its C name, the

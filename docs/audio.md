@@ -4,11 +4,25 @@ This page covers the game's audio: streamed music, sound effects and voices, seq
 songs, and the audio formats. It is for people who replace, change or export audio in
 the editor.
 
-## Replacing streamed music
+## The Music page
 
-The **Music** page has a player for every track, a place to drop a new audio file on, and
-*Restore original* buttons. The game must be an extracted folder or a decomp folder (see
-[Choosing the game](game-files.md)).
+The **Music** page lists everything the game plays as music, whatever form it has. Each row has
+a play button, a WAV download and *Replace…*, and *Restore* once it is changed. To change
+something, the game must be an extracted folder or a decomp folder (see
+[Choosing the game](game-files.md)). There are three forms:
+
+| Form | Which | Replaced with |
+| --- | --- | --- |
+| Streamed from the disc | the stadiums' music and most of the rest | an audio file of any length |
+| A sound effect that repeats | the main menu, title screen, Dictionary and Star Dash | an audio file that fits in the audio memory |
+| Notes | the short tunes of a match | a MIDI file |
+
+The music of the second form is kept in memory with the sounds (`LOOPS` in
+`crates/mssb-core/src/music/tracks.rs`). The page says how long a new one can be, about a
+minute and a half for the main menu. For a longer file it offers a lower rate, which sounds
+duller.
+
+## Replacing streamed music
 
 Any audio the built-in decoder (symphonia) can open is converted to 48 kHz 16-bit stereo and
 encoded to DTK ADPCM. The original is backed up once, before the first change. A song can
@@ -61,11 +75,12 @@ than 512 KB, since how much main memory is free while it loads isn't known.
 
 ## Changing sequenced songs with MIDI
 
-A sound group's Songs tab lists its songs. Each song has *Kit*, *MIDI* and *WAV* links and
-an *Import MIDI…* button.
+The songs made of notes are under *Short tunes* on the Music page, and on the Songs tab of their
+file. Each has *Kit*, *MIDI* and *WAV* links. *Replace…* on the Music page and *Import MIDI…* on
+the tab do the same.
 
 To change a song in a music program such as Ableton Live or FL Studio, download its Kit
-and bring the result back with *Import MIDI*. The kit has the MIDI file, a recording, a
+and bring the result back with *Replace…*. The kit has the MIDI file, a recording, a
 Read me, and the game's instruments twice: as a SoundFont, and as WAV files whose `smpl`
 chunk has the base note and the loop.
 

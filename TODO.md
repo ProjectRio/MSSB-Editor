@@ -19,6 +19,13 @@ sounds, text and numbers of the game can all be changed. What it leaves out is u
         Built, and waits for a person's test.
   - [ ] *Replace with a copy of…*: another park's model, sky, walls and light in this one's
         place. Built, and waits for a person's test.
+  - [ ] Where the fielders stand. Built and checked in Dolphin, and waits for a person's test.
+  - [ ] Everything else about a stadium on its page: its music, sounds and menu picture.
+- [ ] **The character page**, laid out like the stadium's, with everything about a character:
+      also the sizes, bat, menu pictures and names that are elsewhere now.
+- [ ] **Changes from play testing.** Built, and wait for a person's test: moving in the 3D view
+      with the mouse, Play that builds first and shows only the game's window, opening on All
+      files, *Add…* on the list pages, and one list with all music.
 - [ ] **Songs from a real music program.** The MIDI import works with test files. A song
       exported from Ableton Live still has to be tried in the game.
 - [ ] **A person's test of the packaged app**, with what a script couldn't do: the file
@@ -26,6 +33,12 @@ sounds, text and numbers of the game can all be changed. What it leaves out is u
 
 ## After v1.0
 
+- [ ] **New characters to pick**, the main feature of the next version. The first step is to
+      find out what it takes: rows in many of the code's tables, a place on the select screen,
+      and room in the save.
+  - [ ] **Bringing a character in from another game**, from a glTF model and sound files of your
+        own. The model has to fit the game's skeleton.
+- [ ] **Extra stadiums**, from a copy, beside the game's seven.
 - [ ] **Stadium changes that need code:** more of a thing than its table holds, things from
       another park, hiding a park's own props.
 - [ ] **Moving the foul lines**, as a code mod. The marks in a park's file aren't enough, see
@@ -33,14 +46,10 @@ sounds, text and numbers of the game can all be changed. What it leaves out is u
       `foul_checkIfFoul` and `foul_isBallWithin3mFair`, and written out again where a ball
       lands or rolls near home and where the game predicts a hit. The marks, the poles and
       the drawn lines have to move with them.
-- [ ] **A stadium or character as an extra one, from a copy.** First find out what it takes:
-      rows in many of the code's tables, places on the select screens, and for a character
-      more room in the save.
-- [ ] **The same kind of page for the rest:** characters, objects, pictures, sounds, music,
-      text. Two rules for each of them:
-  - *Add* offers a copy of something in the game first, picked by its picture. Next to it are
-    a file and, where it makes sense, an empty one. Now a copy is made on the file's own page.
-  - An ordinary edit needs no other program. Export and import are for new shapes, painting
+- [ ] **Fielder places of a stadium's own**, as a code mod. The game has one set for all.
+- [ ] **The same kind of page for the rest:** objects, pictures, sounds, text. The rules are in
+      [How the pages are designed](docs/design.md).
+  - An ordinary edit should need no other program. Export and import are for new shapes, painting
     and writing music. What still needs one:
 
     | Kind | Ordinary edits that need another program now |

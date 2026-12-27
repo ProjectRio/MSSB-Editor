@@ -28,6 +28,7 @@ it.
 | --- | --- |
 | [The archive and its names](names.md) | what is in ZZZZ.dat, how files get their names, the character tables |
 | [File formats](formats.md) | the layout of the game's files |
+| [How the pages are designed](design.md) | the rules every page follows, and what Delete means |
 | [Working on the editor](development.md) | building, tests, releases, source layout |
 
 ## Changing these pages

@@ -96,7 +96,7 @@
     {/if}
     <div class="row">
       <button onclick={() => renaming = true}>Rename…</button>
-      {#if !removing}<button class="danger" onclick={() => removing = true}>Remove…</button>{/if}
+      {#if !removing}<button class="danger" onclick={() => removing = true}>Delete…</button>{/if}
     </div>
     {#if removing}
       <div class="confirm">

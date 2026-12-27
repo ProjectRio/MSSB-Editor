@@ -1,6 +1,7 @@
 # The interface
 
-This page describes each page of the editor and what it offers. You browse by what a
+This page describes each page of the editor and what it offers. The rules they follow are in
+[How the pages are designed](design.md). You browse by what a
 thing is, and never need to know which file it is in:
 
 - **Characters**, **Stadiums**, **Objects** (balls, items and other models),
@@ -20,7 +21,7 @@ thing is, and never need to know which file it is in:
   archive map is described below. Add a file... (where the game takes added
   files) puts a file of your own in the game, for your C code to load.
 - **A file's page**: what the file holds (model, pictures, sound, text or
-  numbers), Download raw file, Replace, Make a copy, Restore original, and
+  numbers), Download raw file, Replace, Duplicate, Restore, and
   *Used by*: the tables that load the file and the functions that load them,
   linked to mssb-dtk. Offsets, sections, the hex view and the Data view are
   under Details.
@@ -192,6 +193,20 @@ props' banks use animType 0x2B (scale + rotation + translation, see
 
 A game whose tables the editor doesn't know, such as the demos, has the plain 3D view. It
 finds what stands in the park by its bytes (`crates/mssb-core/src/placement.rs`).
+
+### The fielders
+
+*Fielders* in the list has the nine of them, drawn in the park as green figures. Drag one, or
+type its place. *Fielders* above the park picks when they stand there:
+
+- **Normal**
+- **Runner on base**, before the pitch and during it, for the four infielders
+- **Bunt**, for the first and third basemen
+
+The game has one set of places for all stadiums, so a change here is a change everywhere. The
+pitcher can't be moved, because the mound is a number in the code. The game keeps a usual place
+in two tables, and a save writes both (`crates/mssb-core/src/park_parts/fielders.rs`). Places
+of their own for one stadium would take a code mod.
 
 ### The fence
 

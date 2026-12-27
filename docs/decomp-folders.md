@@ -93,7 +93,7 @@ American folders.
 ## Adding files
 
 A mod can add files of its own to the game, for its C code to load by name. **Add a file…** in
-**All files** does it, and **Make a copy…** on a file's page. See
+**All files** does it, and **Duplicate…** on a file's page. See
 [Adding files to the game](added-assets.md).
 
 ## Game ID and title
