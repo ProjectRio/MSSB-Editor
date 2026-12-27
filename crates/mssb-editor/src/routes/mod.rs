@@ -154,6 +154,11 @@ const ROUTES: &[(&str, &str, Handler)] = &[
         songs::post_import,
     ),
     (
+        "POST",
+        "/api/entry/{id}/song/{n}/restore",
+        songs::post_restore,
+    ),
+    (
         "GET",
         "/api/entry/{id}/instrument/{number}.wav",
         songs::get_instrument,

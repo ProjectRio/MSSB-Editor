@@ -50,7 +50,11 @@ export interface Track {
   file: string; label: string; custom: boolean; category: string; exists: boolean; size: number; seconds: number;
   modified: boolean; entry: number | null;
 }
-export interface MusicInfo { root: string | null; tracks: Track[]; backends: string[] }
+/** Music that the game plays as a sound effect. `room`: the most bytes its samples can take. */
+export interface MusicLoop { id: number; label: string; plays: string; entry: number; sample: number; stereo: boolean; seconds: number; rate: number; modified: boolean; room: number }
+/** A song that the game plays from notes, or one like it that a mod adds. */
+export interface MusicSong { entry: number; n: number; label: string; seconds: number; added: boolean; modified: boolean }
+export interface MusicInfo { root: string | null; tracks: Track[]; backends: string[]; loops: MusicLoop[]; songs: MusicSong[] }
 export interface Job { id: string; state: 'running' | 'done' | 'error' | 'stopped'; progress: number; note?: string; error?: string; result?: any; dest?: string; track?: string; log?: string[] }
 export interface EmulatorState { path: string | null; configured: boolean; exists: boolean; whole: boolean }
 export interface ReplaceResult { path?: string; offset: number; disc_size: number; size: number; in_place: boolean; descriptors: number }
@@ -87,10 +91,12 @@ export interface ParkPart { row: number | null; pos: number[]; rot: number; scal
 export interface ParkField { id: string; label: string; options: [number, string][]; layout: string | null }
 export interface ParkKind {
   id: string; name: string; plural: string; help: string; layout: string | null
+  situation: string | null     // the fielders of one situation, which all stadiums share
   edit: Can; min: number; max: number; more: Can; fewer: Can   // more: why not beyond max; fewer: why not below min
   height: Can; turn: Can; scale: Can; size: number
   fields: ParkField[]; numbers: ParkNumber[]; aims: ParkAim[]; names: string[]
   models: [number, number[]][]; by: 'all' | 'row' | 'field'   // the models of day and night, and what the number before them is
+  held: [number, string][]     // the rows that can't be moved, and why
   parts: ParkPart[]; new: ParkPart | null; changed: boolean; tables: string[]
 }
 export interface ParkNumber { id: string; label: string; unit: string; min: number; max: number; step: number }
@@ -102,8 +108,8 @@ export interface ParkRules {
   id: string; name: string; kind: string | null; help: string; code: string; edit: Can
   rules: (ParkNumber & { value: number })[]; changed: boolean; tables: string[]
 }
-export interface ParkPoint { name: string; what: 'base' | 'fielder'; pos: number[] }
-export interface Park { kinds: ParkKind[]; rules: ParkRules[]; layouts: [string, string][]; points: ParkPoint[]; stamp: string; why: string | null }
+export interface ParkPoint { name: string; pos: number[] }
+export interface Park { kinds: ParkKind[]; rules: ParkRules[]; layouts: [string, string][]; situations: [string, string][]; points: ParkPoint[]; stamp: string; why: string | null }
 export interface ParkDraft { from: number | null; pos: number[]; rot: number; scale: number[]; fields: Record<string, number>; area: number[][] | null }
 export interface ParkDrafts { kinds: Record<string, ParkDraft[]>; rules: Record<string, Record<string, number>>; fence: FenceDraft | null }
 
@@ -291,6 +297,7 @@ export const api = {
   sounds: () => j<{ groups: SoundGroup[] }>('/api/sounds'),
   changedSounds: (id: number) => j<{ changed: number[] }>(`/api/entry/${id}/sounds/changed`),
   replaceSound: (id: number, n: number, fd: FormData) => j<{ ok: boolean; files: number }>(`/api/entry/${id}/audio/${n}/replace`, { method: 'POST', body: fd }),
+  restoreSong: (id: number, n: number) => j<{ ok: boolean }>(`/api/entry/${id}/song/${n}/restore`, { method: 'POST' }),
   restoreSound: (id: number, n: number, stereo: boolean) => j<{ ok: boolean; files: number }>(`/api/entry/${id}/audio/${n}/restore${stereo ? '?stereo=1' : ''}`, { method: 'POST' }),
   stadiums: () => j<{ stadiums: StadiumEntry[] }>('/api/stadiums'),
   stadium: (id: number) => j<StadiumDetail>('/api/stadiums/' + id),

@@ -6,7 +6,7 @@ use mssb_core::instruments::Instrument;
 use mssb_core::songimport::{self, File, Settings};
 use serde_json::{json, Value};
 
-use super::edit::{id_of, no_game, replace_all};
+use super::edit::{id_of, no_game, replace_all, restore_all};
 use super::{digits_param, entry, open, stem};
 use crate::ctx::Ctx;
 use crate::http::{ApiError, ApiResult, Field, Params, Req, Resp};
@@ -99,6 +99,21 @@ pub fn post_add(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
         let (data, _) = st.new_song(e, n, &files, &settings)?;
         st.add_file(name, &data).map(Some)
     })
+}
+
+/// Puts one of the game's own songs back.
+pub fn post_restore(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
+    let n = digits_param(p, "n")?;
+    let mut w = ctx.write();
+    let st = w.as_mut().ok_or_else(|| no_game(ctx))?;
+    let id = id_of(st, p.str("id"))?;
+    match st.with_original_song(st.get(&id.to_string())?, n)? {
+        Some(data) => {
+            replace_all(ctx, st, id, &data, &format!("Restore song {} in", n + 1))?;
+        }
+        None => restore_all(ctx, st, id)?,
+    }
+    Resp::json(&json!({ "ok": true }))
 }
 
 pub fn post_import(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {

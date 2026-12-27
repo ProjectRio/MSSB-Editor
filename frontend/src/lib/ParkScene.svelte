@@ -1,6 +1,6 @@
 <script lang="ts" module>
   /** A thing drawn in the park: every model of `urls` at one place. */
-  export interface SceneItem { id: string; urls: string[]; pos: number[]; rot: number; scale: number[]; area: number[][]; areaBad: boolean; aims: SceneAim[] }
+  export interface SceneItem { id: string; urls: string[]; pos: number[]; rot: number; scale: number[]; area: number[][]; areaBad: boolean; aims: SceneAim[]; person?: string }   // person: a fielder, drawn as a figure with this name
   /** Directions it throws in: degrees with the clock from straight out, seen from above. */
   export interface SceneAim { from: number; spread: number; reach: number; colour: number }
   /** The corners of an area as one goes around it, whatever their own order. */
@@ -318,7 +318,7 @@
     }
   })
 
-  // bases and fielders: a dot on the ground with its name
+  // the bases: a dot on the ground with its name
   function label(text: string, colour: string) {
     const c = document.createElement('canvas'); c.width = 256; c.height = 64
     const x = c.getContext('2d')!
@@ -333,13 +333,20 @@
   $effect(() => {
     pointsRoot.clear()
     for (const p of points) {
-      const colour = p.what === 'base' ? '#ffffff' : '#7ec8a0'
-      const dot = new THREE.Mesh(new THREE.CircleGeometry(0.7, 20).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: colour, depthTest: false, transparent: true }))
+      const dot = new THREE.Mesh(new THREE.CircleGeometry(0.7, 20).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#ffffff', depthTest: false, transparent: true }))
       dot.position.set(p.pos[0], 0.1, p.pos[1]); dot.renderOrder = 3e5
-      const l = label(p.name, colour); l.position.copy(dot.position)
+      const l = label(p.name, '#ffffff'); l.position.copy(dot.position)
       pointsRoot.add(dot, l)
     }
   })
+
+  /** A plain figure, about as tall as a character. */
+  function figure(into: THREE.Group) {
+    const look = new THREE.MeshLambertMaterial({ color: 0x7ec8a0 })
+    const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.4, 0.7, 4, 12), look), head = new THREE.Mesh(new THREE.SphereGeometry(0.42, 16, 12), look)
+    body.position.y = 0.75; head.position.y = 1.75
+    into.add(body, head)
+  }
 
   function build(h: Holder, it: SceneItem, key: string) {
     h.key = key
@@ -348,6 +355,7 @@
       h.group.clear(); h.mixers = []
       const inner = new THREE.Group()
       for (const g of all) if (g) stand(g, inner, h.mixers)
+      if (it.person) figure(inner)
       // still something to click when there is nothing to draw
       if (!inner.children.length) inner.add(new THREE.Mesh(new THREE.OctahedronGeometry(1.2), new THREE.MeshBasicMaterial({ color: 0xe6b450 })))
       inner.updateMatrixWorld(true)
@@ -358,6 +366,7 @@
       h.outline.renderOrder = 4e5
       h.outline.visible = selected === it.id
       h.group.add(inner, h.outline)
+      if (it.person) { const l = label(it.person, '#7ec8a0'); l.position.y = 2.3; h.group.add(l) }
     })
   }
 

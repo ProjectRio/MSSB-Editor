@@ -1,4 +1,4 @@
-import { api, friendlyName, setCatalogNames, type SlotInfo, type Catalog, type Done, type EntrySummary, type GameInfo, type RosterEntry, type StadiumEntry, type TableInfo, type UpdateInfo } from './api'
+import { api, type MusicInfo, friendlyName, setCatalogNames, type SlotInfo, type Catalog, type Done, type EntrySummary, type GameInfo, type RosterEntry, type StadiumEntry, type TableInfo, type UpdateInfo } from './api'
 import { to } from './router.svelte'
 
 /** What a file belongs to: a character, a stadium or a kind of thing, with its page. */
@@ -14,6 +14,7 @@ class AppState {
   tables = $state.raw<TableInfo[]>([])
   loading = $state(true)
   error = $state('')
+  music = $state.raw<MusicInfo | null>(null)   // for search; the Music page reads it again
   canAdd = $state(false)                   // files can be added to the open game
   addedProblems = $state<string[]>([])     // what is wrong with files in added/
   modified = $state<number[]>([])          // files that differ from the original, by an edit or a clone
@@ -57,10 +58,11 @@ class AppState {
         this.setModified(mod)
         await Promise.all([this.readAdded(), this.readUndo()])
         this.findOwners()
+        api.music().then(m => (this.music = m)).catch(() => (this.music = null))
       } else {
         this.entries = new Map(); this.catalog = null; this.roster = []; this.stadiums = []; this.tables = []
         this.setModified({ ids: [], edited: [], tables: [], clones: [] })
-        this.canAdd = false; this.addedProblems = []
+        this.canAdd = false; this.addedProblems = []; this.music = null
         this.undo = { undo: null, redo: null }
       }
     } catch (e: any) {

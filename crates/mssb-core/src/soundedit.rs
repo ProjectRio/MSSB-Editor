@@ -353,6 +353,34 @@ pub fn memory_left(files: &[Use]) -> (u64, &'static str) {
     (AUDIO_MEMORY.saturating_sub(used), name)
 }
 
+/// How many bytes more the samples of group `i` can take, with the others as they are in `now`.
+pub fn room(original: &[Use], now: &[Use], i: usize) -> u64 {
+    let fits = |more: u64| {
+        let mut after = now.to_vec();
+        after[i].audio += more;
+        after[i].size += more as usize;
+        // from nothing, so that a scene that is full already counts as full
+        let none: Vec<Use> = now
+            .iter()
+            .map(|u| Use {
+                audio: 0,
+                ..u.clone()
+            })
+            .collect();
+        check_memory(original, &none, &after, false).is_ok()
+    };
+    let (mut least, mut most) = (0, AUDIO_MEMORY + 1);
+    while most - least > 1 {
+        let middle = least + (most - least) / 2;
+        if fits(middle) {
+            least = middle;
+        } else {
+            most = middle;
+        }
+    }
+    least
+}
+
 /// Refuses a change that could fill the audio memory. `before` and `after` are
 /// all the game's groups in the same order, `original` those of the unmodified game.
 /// `restoring` when it puts original sounds back.
@@ -500,6 +528,23 @@ mod tests {
         assert_eq!(wav_loop(&w[..60]), None);
         assert_eq!(wav_loop(b"RIFF\0\0\0\0WAVE"), None);
         assert_eq!(wav_loop(b"ID3"), None);
+    }
+
+    #[test]
+    fn room_is_what_still_fits() {
+        let one = |audio, size| Use {
+            ids: vec![32],
+            audio,
+            size,
+        };
+        let original = [one(1000, 2000)];
+        // the file can't grow by more than MAX_GROWTH
+        assert_eq!(room(&original, &original, 0), MAX_GROWTH as u64);
+        let grown = [one(1000 + 4096, 2000 + 4096)];
+        assert_eq!(room(&original, &grown, 0), MAX_GROWTH as u64 - 4096);
+        // and the memory can be nearly full
+        let full = [one(AUDIO_MEMORY - 64, 2000)];
+        assert_eq!(room(&full, &full, 0), 64);
     }
 
     #[test]

@@ -1,5 +1,5 @@
 // The kinds of things the game holds: what the sidebar and search are made of.
-import type { EntrySummary } from './api'
+import type { EntrySummary, MusicLoop, MusicSong } from './api'
 import { app } from './state.svelte'
 import { to, type PageId } from './router.svelte'
 import { characterShot, stadiumShot, type Shot } from './thumb3d'
@@ -28,6 +28,10 @@ export const isUnused = (e: EntrySummary) => e.path.startsWith('unreferenced/') 
 export const isDebug = (e: EntrySummary) => e.refs.length > 0 && e.refs.every(r => r.startsWith('debug:'))
 export const hasPictures = (e: EntrySummary) => e.ntex > 0
 
+/** The Music page's names for its rows, in the address. */
+export const loopKey = (l: MusicLoop) => 'loop-' + l.id
+export const songKey = (s: MusicSong) => `song-${s.entry}-${s.n}`
+
 /** The plain word for what a file is. */
 export const kindOf = (e: EntrySummary) => e.archive === 'disc' ? 'music' : (e.category || 'data')
 
@@ -47,6 +51,9 @@ export function find(query: string, limit = 40): Hit[] {
   for (const p of PLACES) add(p.label, p.about, to(p.page), null, score(p.label, '', 90))
   for (const c of app.roster) add(c.name, 'Character', to('characters', c.id), c.thumb, score(c.name, c.slots.map(s => s.name).join(' '), 100), characterShot(c))
   for (const s of app.stadiums) add(s.name, 'Stadium', to('stadiums', s.id), s.thumb, score(s.name, 'stadium park', 100), stadiumShot(s))
+  for (const t of app.music?.tracks ?? []) if (t.exists) add(t.label, 'Music', to('music', t.file), null, score(t.label, 'music theme song track ' + t.category + ' ' + t.file, 80))
+  for (const l of app.music?.loops ?? []) add(l.label, 'Music', to('music', loopKey(l)), null, score(l.label, 'music theme song track menu ' + l.plays, 85))
+  for (const s of app.music?.songs ?? []) if (!s.added) add(s.label, 'Music, a short tune', to('music', songKey(s)), null, score(s.label, 'music theme song track tune sequence', 75))
   for (const t of app.tables) add(t.title ?? t.name, 'Game values', to('values', t.key), null, score(t.title ?? t.name, t.name + ' ' + t.group, t.curated ? 60 : 10))
   const id = /^#?(\d+)$/.exec(query.trim())
   const at = /^0x[0-9a-f]+$/i.test(query.trim()) ? parseInt(query, 16) : null

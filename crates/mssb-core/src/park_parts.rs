@@ -23,6 +23,7 @@ use crate::game::Game;
 use crate::layout::Layout;
 use crate::values::{Change, Choice, Table, Values};
 
+mod fielders;
 mod kinds;
 use kinds::{
     AimDef, At, Ends, FieldDef, KindDef, Model, RuleDef, RulesDef, Way, With, KINDS, RULES,
@@ -140,8 +141,6 @@ pub enum By {
 #[derive(Debug, Clone, Serialize)]
 pub struct Point {
     pub name: String,
-    /// `base` or `fielder`.
-    pub what: &'static str,
     pub pos: [f64; 2],
 }
 
@@ -152,6 +151,8 @@ pub struct Kind {
     pub plural: String,
     pub help: String,
     pub layout: Option<String>,
+    /// Which of the park's situations it is for.
+    pub situation: Option<&'static str>,
     /// Whether any can be changed at all.
     pub edit: Can,
     pub min: usize,
@@ -172,6 +173,8 @@ pub struct Kind {
     /// The models one is drawn with, of day and night. `by` says what the number before them is.
     pub models: Vec<(f64, Vec<u32>)>,
     pub by: By,
+    /// The rows that can't be moved, and why.
+    pub held: Vec<(usize, String)>,
     pub parts: Vec<Part>,
     /// What a new one starts as. None for a kind that can't have more.
     pub new: Option<Part>,
@@ -186,6 +189,8 @@ pub struct Park {
     pub rules: Vec<Rules>,
     /// Sets a park has more than one of: the id a kind or field gives as its layout, and a name.
     pub layouts: Vec<(&'static str, &'static str)>,
+    /// When the fielders stand where: ids that kinds give, and names.
+    pub situations: Vec<(&'static str, &'static str)>,
     pub points: Vec<Point>,
     /// Tells what was read apart from what is there when it is saved.
     pub stamp: String,
@@ -653,7 +658,7 @@ fn read_rules(v: &Values<'_>, sid: usize) -> Vec<NowRules> {
     all.filter_map(|d| NowRules::read(v, d, sid).ok()).collect()
 }
 
-fn stamp(all: &[Now], rules: &[NowRules]) -> String {
+fn stamp(all: &[Now], rules: &[NowRules], fielders: &Option<fielders::Now>) -> String {
     let mut b = Vec::new();
     for (n, r) in rules
         .iter()
@@ -665,6 +670,9 @@ fn stamp(all: &[Now], rules: &[NowRules]) -> String {
         for c in g.rows.iter().flatten() {
             b.extend(c.value.to_bits().to_be_bytes());
         }
+    }
+    for v in fielders.iter().flat_map(|f| f.values()) {
+        b.extend(v.to_bits().to_be_bytes());
     }
     sha1_hex(&b)
 }
@@ -718,6 +726,7 @@ fn kind(k: &KindDef, n: &Now, view_only: bool) -> Result<Kind> {
         plural: k.plural.into(),
         help: k.help.into(),
         layout: k.layout.map(Into::into),
+        situation: None,
         edit,
         min: k.min,
         max: k.max,
@@ -756,6 +765,7 @@ fn kind(k: &KindDef, n: &Now, view_only: bool) -> Result<Kind> {
         names: k.names.iter().map(|n| n.to_string()).collect(),
         models,
         by,
+        held: Vec::new(),
         parts: (0..n.count)
             .map(|r| n.part(k, Some(r)))
             .collect::<Result<_>>()?,
@@ -768,34 +778,22 @@ fn kind(k: &KindDef, n: &Now, view_only: bool) -> Result<Kind> {
     })
 }
 
-/// The bases, the mound and where the fielders start.
+/// The bases and the mound.
 fn points(v: &Values<'_>) -> Vec<Point> {
-    let tables: [(_, &[&str], _); 2] = [
-        (
-            "base_MoundCoordinates",
-            &["Home", "First base", "Second base", "Third base", "Mound"],
-            "base",
-        ),
-        ("fieldingStartingCoords_regular", &[], "fielder"),
-    ];
-    let mut out = Vec::new();
-    for (table, names, what) in tables {
-        let Ok(g) = Grid::open(v, table) else {
-            continue;
-        };
-        for (i, row) in g.rows.iter().enumerate() {
-            let name = names.get(i).map(|n| n.to_string());
-            let name = name.or_else(|| g.table.rows.get(i).cloned());
-            if let ([x, z], Some(name)) = (row.as_slice(), name) {
-                out.push(Point {
-                    name,
-                    what,
-                    pos: [x.value, flip(z.value)],
-                });
-            }
-        }
-    }
-    out
+    const NAMES: [&str; 5] = ["Home", "First base", "Second base", "Third base", "Mound"];
+    let Ok(g) = Grid::open(v, "base_MoundCoordinates") else {
+        return Vec::new();
+    };
+    let named = NAMES.iter().zip(&g.rows);
+    named
+        .filter_map(|(name, row)| match row.as_slice() {
+            [x, z] => Some(Point {
+                name: name.to_string(),
+                pos: [x.value, flip(z.value)],
+            }),
+            _ => None,
+        })
+        .collect()
 }
 
 /// What stands in a park.
@@ -809,6 +807,7 @@ pub fn park(game: &Game, layout: &Layout, sid: usize) -> Result<Park> {
                 kinds: Vec::new(),
                 rules: Vec::new(),
                 layouts: Vec::new(),
+                situations: Vec::new(),
                 points: Vec::new(),
                 stamp: String::new(),
                 why: Some(format!("{e:#}")),
@@ -818,17 +817,24 @@ pub fn park(game: &Game, layout: &Layout, sid: usize) -> Result<Park> {
     let view_only = !game.project() && !game.writable();
     let each = kinds(sid).iter().zip(&all);
     let rules = read_rules(&v, sid);
+    let fielders = fielders::Now::read(&v);
+    let mut kinds: Vec<Kind> = each
+        .map(|(k, n)| kind(k, n, view_only))
+        .collect::<Result<_>>()?;
+    kinds.extend(fielders.iter().flat_map(|f| f.kinds(view_only)));
     Ok(Park {
-        kinds: each
-            .map(|(k, n)| kind(k, n, view_only))
-            .collect::<Result<_>>()?,
+        kinds,
         rules: rules.iter().map(|r| r.show(view_only)).collect(),
         layouts: match sid {
             6 => TOY_LAYOUTS.to_vec(),
             _ => Vec::new(),
         },
+        situations: match fielders {
+            Some(_) => fielders::SITUATIONS.to_vec(),
+            None => Vec::new(),
+        },
         points: points(&v),
-        stamp: stamp(&all, &rules),
+        stamp: stamp(&all, &rules, &fielders),
         why: None,
     })
 }
@@ -1066,6 +1072,11 @@ pub fn tables(v: &Values<'_>, sid: usize, only: &BTreeSet<String>) -> Vec<String
             out.push(key);
         }
     }
+    if let Some(f) = fielders::Now::read(v) {
+        out.extend(f.tables(only));
+        out.sort();
+        out.dedup();
+    }
     out
 }
 
@@ -1085,12 +1096,23 @@ pub fn save(game: &Game, layout: &Layout, sid: usize, was: &str, drafts: &Drafts
         let v = Values::open(game, layout)?;
         let all = read_all(&v, sid)?;
         let rules = read_rules(&v, sid);
-        if stamp(&all, &rules) != was {
+        let fielders = fielders::Now::read(&v);
+        if stamp(&all, &rules, &fielders) != was {
             return edit_error("the park has changed since it was opened here, so reload it first");
         }
         let kind = |id: &String| kinds(sid).iter().any(|k| k.id == *id);
         let rule = |id: &String| rules.iter().any(|r| r.def.id == *id);
-        let mut unknown = drafts.kinds.keys().filter(|id| !kind(id));
+        let mut others: BTreeMap<&String, &Vec<Draft>> =
+            drafts.kinds.iter().filter(|(id, _)| !kind(id)).collect();
+        if let Some(f) = &fielders {
+            for (id, d) in &drafts.kinds {
+                if let Some(e) = f.wanted(id, d)? {
+                    edits.extend(e);
+                    others.remove(id);
+                }
+            }
+        }
+        let mut unknown = others.keys().copied();
         let mut unruly = drafts.rules.keys().filter(|id| !rule(id));
         if let Some(id) = unknown.next().or_else(|| unruly.next()) {
             return edit_error(format!("this park has no {id}"));
@@ -1125,6 +1147,9 @@ pub fn restore(game: &Game, layout: &Layout, sid: usize, only: &BTreeSet<String>
                     edits.push((key, e));
                 }
             }
+        }
+        if let Some(f) = fielders::Now::read(&v) {
+            edits.extend(f.originals(only)?);
         }
         for k in kinds(sid).iter().filter(|k| only.contains(k.id)) {
             whole.extend(all_tables(k).filter_map(|t| v.key_of(t)));
