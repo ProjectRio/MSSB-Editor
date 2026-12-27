@@ -43,10 +43,18 @@ With git installed, the new folder is a clone. A fork's clone gets mssb-dtk as t
 ## Build and play
 
 1. Change what you like. Edit assets and game values in the editor, and code in `src/`.
-2. Press **Build**, then **Play**.
+2. Press **Play**. It builds first when anything changed, also in files that you edited outside
+   the editor, and then starts the game. If the build fails or you stop it, the log says why and
+   nothing starts.
 
 Building needs [Python](https://www.python.org/) and ninja (`pip install ninja`). The editor
 says when one is missing. The build log opens at the top right and shows the compiler's errors.
+The small menu beside **Play** has **Build only** and **Show the log**. Close the game before you
+build again: a running game keeps the ISO open.
+
+What the last build read is noted in `mssb.inputs` beside the ISO, as one hash of every file's
+name, size and time (`needs_build` in `crates/mssb-core/src/playtest.rs`). `build/`, `docs/` and
+folders whose names start with a dot don't count.
 
 **Play** starts the built ISO: `build/GYQE01/mssb.iso`, or `build/mssb-mod.iso` from an older
 build script.

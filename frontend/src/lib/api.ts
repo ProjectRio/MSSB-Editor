@@ -52,7 +52,7 @@ export interface Track {
 }
 export interface MusicInfo { root: string | null; tracks: Track[]; backends: string[] }
 export interface Job { id: string; state: 'running' | 'done' | 'error' | 'stopped'; progress: number; note?: string; error?: string; result?: any; dest?: string; track?: string; log?: string[] }
-export interface EmulatorState { path: string | null; configured: boolean; exists: boolean }
+export interface EmulatorState { path: string | null; configured: boolean; exists: boolean; whole: boolean }
 export interface ReplaceResult { path?: string; offset: number; disc_size: number; size: number; in_place: boolean; descriptors: number }
 export interface ReplacedTexture { n: number; width: number; height: number; fmt: string; levels: number; source_width: number; source_height: number; resized: boolean; palette: number; truncated: number }
 export interface SlotInfo { slot: number; name: string; clone_of: number | null; clone_of_name: string | null; copy: boolean | null; inplace: number }
@@ -218,7 +218,9 @@ export const api = {
   extractDisc: (path: string) => j<{ job: string }>('/api/decomp/extract', { method: 'POST', body: path }),
   modTools: () => j<ModTools>('/api/mod/tools'),
   startMod: (folder: string, fork: string, disc: string) => j<{ job: string }>('/api/mod/start', send({ folder, fork, disc })),
-  play: (made = false) => j<{ pid: number; emulator: string; target: string; stale: boolean; without_edits: boolean }>('/api/play' + (made ? '?made=1' : ''), { method: 'POST' }),
+  setWholeEmulator: (on: boolean) => j<EmulatorState>('/api/emulator?whole=' + (on ? '1' : '0'), { method: 'POST' }),
+  buildNeeded: () => j<{ needed: boolean }>('/api/build/needed').then(r => r.needed),
+  play: (made = false) => j<{ pid: number; emulator: string; target: string; without_edits: boolean }>('/api/play' + (made ? '?made=1' : ''), { method: 'POST' }),
   makeIso: (path: string) => j<{ job: string }>('/api/iso', { method: 'POST', body: path }),
   catalog: () => j<Catalog>('/api/catalog'),
   entry: (id: number) => j<EntryDetail>('/api/entry/' + id),
