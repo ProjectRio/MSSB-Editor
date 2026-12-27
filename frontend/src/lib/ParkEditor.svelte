@@ -8,7 +8,7 @@
   import { register } from './unsaved.svelte'
   import { modesOf, type Action, type ListGroup, type Row } from './parts'
   import { bend, direction, fenceAt, slotFence } from './fence'
-  import type { TagLegend } from './scene3d'
+  import { VIEW_HELP, type TagLegend } from './scene3d'
   import ActionBar from './ActionBar.svelte'
   import Inspector from './Inspector.svelte'
   import PartList from './PartList.svelte'
@@ -536,7 +536,7 @@
       {#if rows.length}
         <Inspector title="The park" {rows}><a class="small" href={to('values', parkRules[0].tables[0])}>Compare the ball in all stadiums</a></Inspector>
       {/if}
-      <p class="dim small">Drag to turn the view, right-drag to shift it, wheel to zoom. W, A, S, D fly, Q and E go down and up.</p>
+      <p class="dim small">{VIEW_HELP}</p>
     {/if}
   </div>
 </div></div>

@@ -45,9 +45,11 @@ What is still to do is kept in [TODO.md](../TODO.md).
 
 The tabs appear only for what the file holds:
 
-- **3D model**: a textured 3D view. Drag to orbit, and use the mouse to zoom and pan. W, A, S
-  and D fly the camera and its pivot together, so it can go inside the stands. The arrow keys
-  turn on the spot, for when the pivot is behind you. It can also draw the wireframe.
+- **3D model**: a textured 3D view. Drag to turn it. Scroll to move towards what is under the
+  pointer, also through a wall and into the stands, and back out. Hold the wheel or the right
+  button and drag to shift the view, and hold Shift and scroll to zoom. The keys work too: W, A,
+  S and D fly, Q and E go down and up, and the arrow keys turn on the spot. It can also draw the
+  wireframe.
 - **Textures**: every decoded picture. Click one for its full size.
 - **Audio**: a player for each sound.
 - Others, such as **Text**, **Songs**, **Stats** and **Movie**, when the file has them.
