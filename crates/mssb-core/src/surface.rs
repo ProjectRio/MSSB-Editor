@@ -116,6 +116,44 @@ fn values<const N: usize>(a: &Array, i: usize) -> Result<[f32; N]> {
     Ok(out)
 }
 
+/// The array with each point where `place` puts it. Points that stay keep their bytes, unless one
+/// goes further out than the array's numbers reach: then all of them get coarser ones.
+pub fn moved(a: &Array, place: impl Fn([f32; 3]) -> Option<[f32; 3]>) -> Result<Array> {
+    ensure!(a.width == 3, "the points have {} parts", a.width);
+    let was: Vec<[f32; 3]> = (0..a.len()).map(|i| values(a, i)).collect::<Result<_>>()?;
+    let new: Vec<Option<[f32; 3]>> = was.iter().map(|p| place(*p)).collect();
+    if new.iter().all(Option::is_none) {
+        return Ok(a.clone());
+    }
+    let format = fitting(a.format, most(new.iter().flatten().flatten().copied()))?;
+    let stride = if format >> 4 == 4 { 12 } else { 6 };
+    let mut data = Vec::with_capacity(stride * was.len());
+    for (i, (was, new)) in was.iter().zip(&new).enumerate() {
+        if new.is_none() && format == a.format {
+            data.extend(&a.data[i * a.stride..][..a.stride]);
+            continue;
+        }
+        for v in new.as_ref().unwrap_or(was) {
+            match format >> 4 {
+                4 => data.extend(v.to_be_bytes()),
+                _ => data
+                    .extend(((v * f32::from(1u16 << (format & 0xF))).round() as i16).to_be_bytes()),
+            }
+        }
+    }
+    Ok(Array {
+        format,
+        width: 3,
+        stride,
+        data,
+    })
+}
+
+/// Where an object's points are.
+pub fn points(a: &Array) -> Result<Vec<[f32; 3]>> {
+    (0..a.len()).map(|i| values(a, i)).collect()
+}
+
 /// The two colour formats that the game's models use: 5, 6 and 5 bits without alpha, and 4 bits
 /// each with it.
 const RGB565: (u8, u8) = (0x00, 3);

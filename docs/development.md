@@ -216,6 +216,8 @@ Values and tables
   values.rs         tables of numbers in the game's code: read, save, restore
   presets.rs        the character stat table and the line-ups
   park_parts.rs     what stands in each park and how it behaves
+  fence.rs          a park's fence: its points, moving them, and what goes wrong
+  bend.rs           bends a park's meshes around home plate
   structview.rs     guesses the shape of files nothing decodes (the Data tab)
 
 Decomp folders

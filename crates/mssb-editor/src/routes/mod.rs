@@ -271,6 +271,17 @@ const ROUTES: &[(&str, &str, Handler)] = &[
         "/api/stadiums/{sid}/parts/restore",
         stadiums::post_restore_parts,
     ),
+    ("GET", "/api/stadiums/{sid}/fence", stadiums::get_fence),
+    (
+        "POST",
+        "/api/stadiums/{sid}/fence/check",
+        stadiums::post_check_fence,
+    ),
+    (
+        "POST",
+        "/api/stadiums/{sid}/fence/restore",
+        stadiums::post_restore_fence,
+    ),
 ];
 
 /// Answers one `/api` request.

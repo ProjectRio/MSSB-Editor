@@ -1,15 +1,18 @@
 //! The seven stadiums: files, models and props (Python routes/stadiums.py), and what stands in
 //! each.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
+use anyhow::Context;
+use mssb_core::change::{replacing, restoring};
+use mssb_core::fence;
 use mssb_core::park_parts::{self, Drafts};
 use mssb_core::stadiums;
 use mssb_core::store::Store;
 use mssb_core::values::Values;
 use serde::Deserialize;
 
-use super::edit::no_game;
+use super::edit::{change_all, no_game};
 use super::{digits_param, open};
 use crate::ctx::Ctx;
 use crate::http::{ApiError, ApiResult, Params, Req, Resp};
@@ -76,6 +79,7 @@ fn change(
 #[derive(Deserialize)]
 struct Save {
     stamp: String,
+    fence: Option<fence::Draft>,
     #[serde(flatten)]
     drafts: Drafts,
 }
@@ -85,18 +89,80 @@ pub fn post_parts(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
     let body: Save = serde_json::from_slice(&req.body)
         .map_err(|e| ApiError::bad(format!("the changes could not be read: {e}")))?;
     // the write side: a change patches files other routes read
-    let w = ctx.write();
-    let st = w.as_ref().ok_or_else(|| no_game(ctx))?;
+    let mut w = ctx.write();
+    let st = w.as_mut().ok_or_else(|| no_game(ctx))?;
     let d = &body.drafts;
+    let parts = !(d.kinds.is_empty() && d.rules.is_empty());
+    if let Some(f) = &body.fence {
+        // all of it is one step for Undo
+        undo::join(ctx, st, What::new("Change", stadiums::NAMES[sid]));
+        let done = move_fence(ctx, st, sid, f, "Change the fence of");
+        if done.is_err() || !parts {
+            undo::end_join(ctx, st);
+            done?;
+            return show(st, sid);
+        }
+    }
     let kinds = d.kinds.keys().chain(d.rules.keys()).cloned().collect();
     let what = match d.kinds.is_empty() {
         true => "Change how things behave in",
         false => "Change what stands in",
     };
-    change(ctx, st, sid, &kinds, what, || {
+    let done = change(ctx, st, sid, &kinds, what, || {
         park_parts::save(&st.game, &st.layout, sid, &body.stamp, d)
-    })?;
+    });
+    if body.fence.is_some() {
+        undo::end_join(ctx, st);
+        done.context("The fence was saved, but not the other edits")?;
+    } else {
+        done?;
+    }
     show(st, sid)
+}
+
+fn move_fence(
+    ctx: &Ctx,
+    st: &mut Store,
+    sid: usize,
+    d: &fence::Draft,
+    what: &str,
+) -> anyhow::Result<()> {
+    let mut changes = BTreeMap::new();
+    for (id, data) in fence::made(st, sid, d)? {
+        changes.extend(match data {
+            Some(data) => replacing(st, &[(id, data)])?,
+            None => restoring(st, id)?,
+        });
+    }
+    if !changes.is_empty() {
+        change_all(ctx, st, changes, What::new(what, stadiums::NAMES[sid]))?;
+    }
+    Ok(())
+}
+
+pub fn get_fence(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
+    let r = ctx.read();
+    let f = fence::fence(open(ctx, &r)?, park(p)?)?;
+    Resp::json(&serde_json::to_value(f)?)
+}
+
+/// What a player would notice about a fence that isn't saved yet.
+pub fn post_check_fence(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
+    let sid = park(p)?;
+    let d: fence::Draft = serde_json::from_slice(&req.body)
+        .map_err(|e| ApiError::bad(format!("the fence could not be read: {e}")))?;
+    let r = ctx.read();
+    let all = fence::problems(open(ctx, &r)?, sid, &d)?;
+    Resp::json(&serde_json::json!({ "problems": all }))
+}
+
+pub fn post_restore_fence(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
+    let sid = park(p)?;
+    let mut w = ctx.write();
+    let st = w.as_mut().ok_or_else(|| no_game(ctx))?;
+    let d = fence::original(st, sid)?;
+    move_fence(ctx, st, sid, &d, "Restore the fence of")?;
+    Resp::json(&serde_json::to_value(fence::fence(st, sid)?)?)
 }
 
 #[derive(Deserialize)]

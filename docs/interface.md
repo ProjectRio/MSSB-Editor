@@ -95,9 +95,9 @@ DOL's `StadiumFiles` table. The table has 21 descriptors, three per stadium, in 
 Mario Stadium, Bowser Castle, Wario Palace, Yoshi Park, Peach's Garden, DK Jungle, Toy Field.
 A stadium with fewer files repeats one file across its slots.
 
-The versions of a park are labelled day or night from the sky's texture. Mario Stadium has
-two day files and a night one. Bowser Castle has two dark files and a daylight practice field.
-What separates two day files is still unknown.
+The three places of a park are for a match, a minigame and practice, and its files are named
+after them. A file that the game loads for more than one says so. Day or night comes from the
+sky's texture. Bowser Castle's practice field is in daylight.
 
 ### What the 3D view draws
 
@@ -183,6 +183,36 @@ props' banks use animType 0x2B (scale + rotation + translation, see
 A game whose tables the editor doesn't know, such as the demos, has the plain 3D view. It
 finds what stands in the park by its bytes (`crates/mssb-core/src/placement.rs`).
 
+### The fence
+
+*The fence* in the list has the wall around the field, as points and the stretches between
+them. Select a point and drag its arrows, or type how far from home and how high it is. The
+stretches beside it bend along, so no gap opens. A stretch moves both of its points, and *The
+whole fence* moves all of them. What stands behind the fence moves with it: seats, signs, the
+poles. A foul pole stays on its foul line.
+
+- *Picture and wall* is *Together* unless you change it. With *Wall only*, the ball hits a
+  wall that isn't where players see one.
+- A stretch can be a wall, a wall that no one climbs, or a structure.
+- A point can be 1 to 40 m high, and up to 150 m from home. The nearest and farthest places
+  depend on the point, and the page keeps to them.
+- The page checks the fence while you edit. It marks gaps, folds, walls that fielders walk
+  through (nearer than 70 m to home) and things that end up on the other side of the fence.
+  Those can be moved along with it.
+- The match, minigame and practice versions change together when they have the same fence.
+  The page says when one has another layout and stays as it is.
+- A home run counts the same over a moved fence. The game counts it from where the ball lands.
+
+Points are only where the picture and the wall both have a corner, so the parks have 7 to 19
+of them. DK Jungle's are all in fair ground. Between two points the top is a straight line.
+
+The fielders that the computer plays judge how near the wall is from fixed distances in the
+game's code (`outfieldWallProximityZone`), wherever the fence is. Changing that takes a code
+mod.
+
+The code is `crates/mssb-core/src/fence.rs` and `bend.rs`, and `/api/stadiums/<n>/fence`. The
+page bends the park while you drag with the same sum (`frontend/src/lib/fence.ts`).
+
 ### Walls and ground
 
 *Walls and ground* above the park draws what a ball hits as see-through panels coloured by
@@ -190,6 +220,21 @@ surface, with a legend. *Foul ground* draws the part that the park marks as foul
 fielders* shows the bases, the mound and where the fielders start. To replace the walls and
 ground, see [Replacing walls and ground](models.md#replacing-walls-and-ground). How they are
 stored is in [File formats](formats.md#collision).
+
+The foul marks can be seen but not changed, because the game follows them only in part. In
+the original parks they follow the foul lines.
+
+| What happens | What decides fair or foul |
+|---|---|
+| A ball lands in the outfield, or in foul ground | the place |
+| A ball lands in fair ground before the bases, then goes past the mound | the place or the mark: either one makes it foul |
+| A ball in the air hits a wall | the mark |
+| A ball in the air goes into the stands | the mark for a hit on them, then the place or the mark |
+| A fielder touches or catches the ball | the place |
+| What the runners, the fielders the computer plays and the announcer expect | the place, or the angle of the hit |
+
+So a painted outfield would look foul and play fair. The place is compared with lines at 45°
+from home, which are in the code (`foul_checkIfFoul`).
 
 ## The Data view
 

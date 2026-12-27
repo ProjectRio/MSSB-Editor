@@ -23,16 +23,16 @@ use crate::rebase::rebuild_container;
 use crate::store::Store;
 
 const GRASS: u16 = 1;
-const WALL: u16 = 2;
-const STRUCTURE: u16 = 3;
+pub const WALL: u16 = 2;
+pub const STRUCTURE: u16 = 3;
 const FOUL_POLE: u16 = 4;
-const UNCLIMBABLE_WALL: u16 = 5;
+pub const UNCLIMBABLE_WALL: u16 = 5;
 const DIRT: u16 = 6;
-const PIT_WALL: u16 = 7;
+pub const PIT_WALL: u16 = 7;
 const PIT: u16 = 8;
 const ROUGH: u16 = 9;
 const WATER: u16 = 10;
-const CHOMP: u16 = 11;
+pub const CHOMP: u16 = 11;
 /// surfaces that someone stands on, which only work from above
 const GROUND: [u16; 5] = [GRASS, DIRT, PIT, ROUGH, WATER];
 
@@ -87,8 +87,19 @@ type P3 = [f64; 3];
 /// Triangles in the game's space, where y points down. The front is where the corners run
 /// counterclockwise, and only the front is solid.
 #[derive(Default)]
-struct Park {
-    triangles: Vec<([P3; 3], u16)>,
+pub(crate) struct Park {
+    pub triangles: Vec<([P3; 3], u16)>,
+}
+
+/// Something that would go wrong in a match.
+#[derive(Debug, Clone)]
+pub(crate) struct Warning {
+    pub kind: &'static str,
+    /// how bad it is, compared with another of its kind
+    pub bad: f64,
+    pub text: String,
+    /// x and z of one of the places
+    pub at: Option<[f64; 2]>,
 }
 
 fn sub(a: P3, b: P3) -> P3 {
@@ -108,15 +119,23 @@ fn dot(a: P3, b: P3) -> f64 {
 }
 
 /// Which way a triangle faces, or None for one without a surface.
-fn facing(t: &[P3; 3]) -> Option<P3> {
+pub(crate) fn facing(t: &[P3; 3]) -> Option<P3> {
     let n = cross(sub(t[1], t[0]), sub(t[2], t[0]));
     let size = dot(n, n).sqrt();
     (size > 1e-9).then(|| n.map(|v| v / size))
 }
 
 impl Park {
+    /// The collision of a section, with its triangles in their order.
+    pub fn read(section: &[u8]) -> Result<Park> {
+        let (triangles, tags, _) = collision::triangles(section)?;
+        let corners = |t: &collision::Triangle| [t.0, t.1, t.2].map(|p| [p.0, p.1, p.2]);
+        let triangles = triangles.iter().map(corners).zip(tags).collect();
+        Ok(Park { triangles })
+    }
+
     /// The surface that a path meets first, and where, as the game's `checkCollision` does it.
-    fn hit(&self, from: P3, to: P3) -> Option<(P3, u16)> {
+    pub fn hit(&self, from: P3, to: P3) -> Option<(P3, u16)> {
         let way = sub(to, from);
         let mut best: Option<(f64, u16)> = None;
         for (t, tag) in &self.triangles {
@@ -144,15 +163,23 @@ impl Park {
         })
     }
 
-    fn below(&self, x: f64, z: f64, from: f64, to: f64) -> Option<(P3, u16)> {
+    pub fn below(&self, x: f64, z: f64, from: f64, to: f64) -> Option<(P3, u16)> {
         self.hit([x, -from, z], [x, -to, z])
     }
 
     /// What would go wrong in a match.
-    fn warnings(&self) -> Vec<String> {
+    pub fn warnings(&self) -> Vec<Warning> {
         let mut out = Vec::new();
+        let mut warn = |kind, bad, at, text| {
+            out.push(Warning {
+                kind,
+                bad,
+                text,
+                at,
+            });
+        };
 
-        let mut near = f64::INFINITY;
+        let mut near = (f64::INFINITY, None);
         for (t, tag) in &self.triangles {
             let stops = matches!(*tag, WALL | STRUCTURE | UNCLIMBABLE_WALL | PIT_WALL | CHOMP);
             let steep = facing(t).is_some_and(|n| n[1].abs() < 0.7);
@@ -160,17 +187,26 @@ impl Park {
             let bottom = t.iter().map(|p| -p[1]).fold(f64::INFINITY, f64::min);
             if stops && steep && top > 0.5 && bottom < 1.0 {
                 for i in 0..3 {
-                    near = near.min(from_home(t[i], t[(i + 1) % 3]));
+                    let far = from_home(t[i], t[(i + 1) % 3]);
+                    if far < near.0 {
+                        near = (far, Some([t[i][0], t[i][2]]));
+                    }
                 }
             }
         }
         // a fielder's body reaches a little further
+        let (near, at) = near;
         if near < SOLID_FROM + 2.0 {
-            out.push(format!(
+            warn(
+                "near",
+                -near,
+                at,
+                format!(
                 "A wall in fair ground is {near:.0} units from home. The game lets fielders walk \
                  through walls there that are less than {SOLID_FROM:.0} units away, and runners \
                  through any wall. Balls still bounce off"
-            ));
+            ),
+            );
         }
 
         let without: Vec<&str> = PLACES
@@ -179,10 +215,12 @@ impl Park {
             .map(|p| p.0)
             .collect();
         if !without.is_empty() {
-            out.push(format!(
-                "There is no ground at height 0 for {}",
-                without.join(", ")
-            ));
+            warn(
+                "ground",
+                without.len() as f64,
+                None,
+                format!("There is no ground at height 0 for {}", without.join(", ")),
+            );
         }
 
         let behind: Vec<&str> = PLACES
@@ -198,10 +236,15 @@ impl Park {
             .map(|p| p.0)
             .collect();
         if !behind.is_empty() {
-            out.push(format!(
-                "A wall is between home and {}, or closer than 4 units behind",
-                behind.join(", ")
-            ));
+            warn(
+                "between",
+                behind.len() as f64,
+                None,
+                format!(
+                    "A wall is between home and {}, or closer than 4 units behind",
+                    behind.join(", ")
+                ),
+            );
         }
 
         let (mut open, mut no_stand) = (0, 0);
@@ -241,24 +284,36 @@ impl Park {
                 no_stand += i32::from(!stand);
             }
         }
-        if let Some((x, z)) = holes.first() {
-            out.push(format!(
-                "The field has a hole or a gap in the ground, for example at X {x:.0}, Y {z:.0} in \
-                 Blender. The ball falls through there"
-            ));
+        if let Some(&(x, z)) = holes.first() {
+            warn(
+                "hole",
+                holes.len() as f64,
+                Some([x, z]),
+                "The field has a hole or a gap in the ground. The ball falls through there".into(),
+            );
         }
         if open > 0 {
-            out.push(format!(
+            warn(
+                "open",
+                open.into(),
+                None,
+                format!(
                 "There is no wall at all in {open} of {ways} directions from home, so a ball can \
                  roll out of the park"
-            ));
+            ),
+            );
         }
         if no_stand > 0 {
-            out.push(format!(
+            warn(
+                "stand",
+                no_stand.into(),
+                None,
+                format!(
                 "In {no_stand} of {ways} directions there is no structure to land on within 40 \
                  units behind the wall. A fly ball is a home run only when it comes down on a \
                  surface named structure"
-            ));
+            ),
+            );
         }
         out
     }
@@ -465,7 +520,7 @@ fn from_scene(scene: &Scene) -> Result<(Park, Vec<String>)> {
 }
 
 /// The section with a stadium's collision.
-fn section(st: &Store, e: &Entry) -> Result<Section> {
+pub(crate) fn section(st: &Store, e: &Entry) -> Result<Section> {
     let path = st.paths.get(&e.id).map(String::as_str).unwrap_or_default();
     ensure!(is_stadium(path), "this file is not a stadium");
     table(st, e)
@@ -497,7 +552,12 @@ pub fn import(st: &Store, e: &Entry, glb: &[u8]) -> Result<Imported> {
     let s = section(st, e)?;
     let (park, mut notes) = from_scene(&Scene::read(glb)?)?;
     if original(st, e).is_some_and(|p| p.warnings().is_empty()) {
-        notes.extend(park.warnings());
+        notes.extend(park.warnings().into_iter().map(|w| match w.at {
+            Some([x, z]) if w.kind == "hole" => {
+                format!("{}, for example at X {x:.0}, Y {z:.0} in Blender", w.text)
+            }
+            _ => w.text,
+        }));
     }
     let mut surfaces = BTreeMap::new();
     let mut triangles = Vec::new();
@@ -527,10 +587,7 @@ fn original(st: &Store, e: &Entry) -> Option<Park> {
     let s = table(st, &e).ok()?;
     let data = st.data(&e).ok()?;
     let end = (s.offset + s.size).min(data.len());
-    let (triangles, tags, _) = collision::triangles(&data[s.offset..end]).ok()?;
-    let corners = |t: &collision::Triangle| [t.0, t.1, t.2].map(|p| [p.0, p.1, p.2]);
-    let triangles = triangles.iter().map(corners).zip(tags).collect();
-    Some(Park { triangles })
+    Park::read(&data[s.offset..end]).ok()
 }
 
 /// A stadium's collision as a glTF file that `import` takes: one mesh for each surface.
@@ -683,7 +740,7 @@ mod tests {
 
     fn made(all: &[(&str, [P3; 4])]) -> (Park, Vec<String>) {
         let (park, _) = from_scene(&Scene::read(&quads(all)).unwrap()).unwrap();
-        let notes = park.warnings();
+        let notes: Vec<String> = park.warnings().into_iter().map(|w| w.text).collect();
         (park, notes)
     }
 

@@ -22,7 +22,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use anyhow::{anyhow, ensure, Result};
+use anyhow::{anyhow, ensure, Context, Result};
 
 use crate::surface::strips;
 
@@ -166,6 +166,105 @@ pub fn triangles(section: &[u8]) -> Result<(Vec<Triangle>, Vec<u16>, Vec<String>
         }
     }
     Ok((tris, tags, problems))
+}
+
+/// Where the runs of triangles in a section are: for each group, each run's first point and how
+/// many it has, and whether it is a strip.
+fn runs(section: &[u8]) -> Result<Vec<Vec<(usize, usize, bool)>>> {
+    let n = 1 + usize::from(*section.get(1).context("no collision")?);
+    let mut out = Vec::with_capacity(n - 1);
+    for i in 1..n {
+        let mut at = be_u32(section, 4 + i * 4)? as usize;
+        let end = match i + 1 < n {
+            true => be_u32(section, 8 + i * 4)? as usize,
+            false => section.len(),
+        };
+        let mut group = Vec::new();
+        while at + 4 <= end {
+            let (kind, count) = (be_u16(section, at)?, usize::from(be_u16(section, at + 2)?));
+            if count == 0 || kind > 1 {
+                break;
+            }
+            let points = if kind == 1 { count + 2 } else { count * 3 };
+            let next = at + 4 + 16 * points;
+            if next > end {
+                break;
+            }
+            group.push((at + 4, points, kind == 1));
+            at = next;
+        }
+        out.push(group);
+    }
+    Ok(out)
+}
+
+/// The points of a section, in the order that [`edited`] counts them.
+pub fn points(section: &[u8]) -> Result<Vec<[f32; 3]>> {
+    let mut out = Vec::new();
+    for (at, count, _) in runs(section)?.concat() {
+        for k in 0..count {
+            out.push(point(section, at + 16 * k)?);
+        }
+    }
+    Ok(out)
+}
+
+fn point(section: &[u8], at: usize) -> Result<[f32; 3]> {
+    let v = |i: usize| be_u32(section, at + 4 * i).map(f32::from_bits);
+    Ok([v(0)?, v(1)?, v(2)?])
+}
+
+/// The section with its points moved and its triangles' surfaces changed, and nothing else.
+/// `tag` gets a triangle's number, as [`triangles`] counts them, and its surface.
+///
+/// The game skips a group whose box a ball doesn't go through, so the boxes are made again for
+/// the groups that moved.
+pub fn edited(
+    section: &[u8],
+    mut place: impl FnMut([f32; 3]) -> Option<[f32; 3]>,
+    mut tag: impl FnMut(usize, u16) -> u16,
+) -> Result<Vec<u8>> {
+    let mut out = section.to_vec();
+    let boxes = be_u32(section, 4)? as usize;
+    let mut number = 0;
+    for (g, group) in runs(section)?.iter().enumerate() {
+        let mut moved = false;
+        let mut lo = [f32::INFINITY; 3];
+        let mut hi = [f32::NEG_INFINITY; 3];
+        for &(at, count, strip) in group {
+            for k in 0..count {
+                let q = at + 16 * k;
+                let mut p = point(section, q)?;
+                if let Some(new) = place(p) {
+                    p = new;
+                    moved = true;
+                    for (i, v) in p.iter().enumerate() {
+                        out[q + 4 * i..][..4].copy_from_slice(&v.to_be_bytes());
+                    }
+                }
+                for i in 0..3 {
+                    lo[i] = lo[i].min(p[i]);
+                    hi[i] = hi[i].max(p[i]);
+                }
+                // the game reads a triangle's surface from its newest point
+                if (strip && k >= 2) || (!strip && k % 3 == 2) {
+                    let was = be_u16(section, q + 12)?;
+                    out[q + 12..][..2].copy_from_slice(&tag(number, was).to_be_bytes());
+                    number += 1;
+                }
+            }
+        }
+        if moved {
+            let at = boxes + 24 * g;
+            ensure!(at + 24 <= out.len(), "the collision's boxes are cut short");
+            for i in 0..3 {
+                // a little larger, so a path that ends on the surface goes through the box
+                out[at + 4 * i..][..4].copy_from_slice(&(lo[i] - 0.01).to_be_bytes());
+                out[at + 12 + 4 * i..][..4].copy_from_slice(&(hi[i] + 0.01).to_be_bytes());
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// The most boxes that the game can test: it keeps a byte for each in a list of 256, and the count
@@ -316,6 +415,28 @@ mod tests {
         // strips take a third of the room
         assert!(section.len() < all.len() * 28, "{}", section.len());
         assert!(write(&[]).is_err());
+    }
+
+    #[test]
+    fn an_edit_moves_the_boxes_along() {
+        let near = ([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]], 1);
+        let wall = ([[0.0, 0.0, 90.0], [9.0, 0.0, 90.0], [9.0, -4.0, 90.0]], 2);
+        let section = write(&[near, wall]).unwrap();
+        assert_eq!(edited(&section, |_| None, |_, t| t).unwrap(), section);
+        let out = edited(
+            &section,
+            |p| (p[2] > 50.0).then(|| [p[0], p[1] * 2.0, 100.0]),
+            |_, t| if t == 2 { 5 } else { t },
+        )
+        .unwrap();
+        assert_eq!(out.len(), section.len());
+        let (tris, tags, _) = triangles(&out).unwrap();
+        assert_eq!(tags, [1, 5]);
+        assert_eq!(tris[1].2, (9.0, -8.0, 100.0));
+        let boxes = be_u32(&out, 4).unwrap() as usize;
+        assert_eq!(point(&out, boxes).unwrap(), [-0.01, -8.01, -0.01]);
+        assert_eq!(point(&out, boxes + 12).unwrap(), [9.01, 0.01, 100.01]);
+        assert_eq!(points(&out).unwrap().len(), 6);
     }
 
     #[test]
