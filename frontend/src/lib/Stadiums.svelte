@@ -1,13 +1,15 @@
 <script lang="ts">
   // The stadiums: a gallery, and one park's page with its scene, textures, how the park
   // plays (the game's stadium tables) and files.
-  import { api, urls, kb, type Park, type StadiumDetail, type PropModel } from './api'
+  import { api, urls, kb, type EntryDetail, type Park, type StadiumDetail, type PropModel } from './api'
   import { app } from './state.svelte'
   import { to, router } from './router.svelte'
+  import CopyDialog, { type Pick } from './CopyDialog.svelte'
   import ParkEditor from './ParkEditor.svelte'
   import ModelViewer, { type SceneProp } from './ModelViewer.svelte'
   import Thumb from './Thumb.svelte'
-  import { fileName } from './parts'
+  import { fileName, modesOf } from './parts'
+  import { mayGo, type Question } from './unsaved.svelte'
   import { stadiumShot } from './thumb3d'
   import ValueTable from './ValueTable.svelte'
 
@@ -35,7 +37,7 @@
   async function load(id: number, fresh: boolean) {
     const my = ++seq
     err = ''; loading = true
-    if (fresh) { d = null; park = null; entry = null; propBank = '' }
+    if (fresh) { d = null; park = null; entry = null; propBank = ''; copyOf = null; msg = '' }
     try {
       const [x, p] = await Promise.all([api.stadium(id), api.park(id).catch(() => null)])
       if (my !== seq) return
@@ -59,6 +61,15 @@
   })
 
   const shownFile = $derived(d ? d.files.find(f => f.entry === entry) ?? null : null)
+  // the textures of the shown file. The list and the version its pictures are asked for with
+  // change together: after a copy, the old list can have more than the new file
+  let textures = $state.raw<{ entry: number; version: number; list: EntryDetail['textures'] } | null>(null)
+  let texAsk = 0
+  $effect(() => {
+    const id = entry, version = app.version, my = ++texAsk
+    if (id === null) { textures = null; return }
+    api.entry(id).then(e => { if (my === texAsk) textures = { entry: id, version, list: e.textures } }, () => { if (my === texAsk) textures = null })
+  })
   const shownProp = $derived(d ? d.props.find(p => p.entry === entry) ?? null : null)
   const shown = $derived(shownFile ?? shownProp)
   // what the scene draws of the prop pack: models the pack places itself and the copies game.rel
@@ -77,6 +88,30 @@
   const editable = $derived(!!park?.kinds.length)
   // the curated stadium tables that the park's editor doesn't have
   const parkTables = $derived(app.tables.filter(t => t.curated && t.about === 'stadium' && !park?.rules.some(r => r.tables.includes(t.key))))
+
+  // another park in this one's place
+  const TOY = 6
+  let picking = $state(false)
+  let copyOf = $state<string | null>(null)
+  let copying = $state(false)
+  const TOY_WHY = "Toy Field can't be copied: its panels belong to the game's code"
+  const picks = $derived<Pick[]>(app.stadiums.filter(s => s.id !== openId).map(s =>
+    ({ id: s.id, name: s.name, model: stadiumShot(s), tex: s.thumb, why: s.id === TOY ? TOY_WHY : undefined })))
+  const canCopy = $derived(openId === TOY ? "Toy Field can't be replaced: its panels belong to the game's code" : !app.canEdit ? 'Extract the game to change it' : '')
+  const matchChanged = $derived(!!d && app.modified.includes(d.files[0]?.entry))
+  const REPLACE: Question = { title: 'Replace the park?', save: 'Save first', other: 'Throw away', discard: true }
+  async function pickCopy() { if (await mayGo(REPLACE)) picking = true }
+  async function swapped(run: Promise<unknown>) {
+    await run
+    await app.edited()
+    entry = d?.files[0]?.entry ?? null
+    app.undos++        // the park is read again
+  }
+  async function putBack() {
+    if (!d || copying || !(await mayGo(REPLACE))) return
+    copying = true; msg = ''
+    try { await swapped(api.restoreCopy(d.id)) } catch (e: any) { msg = e.message } finally { copying = false }
+  }
 
   async function exportDolphin() {
     if (!entry) return
@@ -116,9 +151,11 @@
       <div class="pagehead">
         <div>
           <h1>{d?.name ?? app.stadiums[pos]?.name ?? '\u00a0'}</h1>
-          <div class="dim small">{#if d}stadium {d.id + 1} of 7 · {d.files.length} file{d.files.length === 1 ? '' : 's'}{d.props.length ? ` · ${d.props.length} prop${d.props.length === 1 ? '' : 's'}` : ''}{:else}{loading ? 'loading…' : '\u00a0'}{/if}</div>
+          <div class="dim small">{#if d}stadium {d.id + 1} of 7 · {d.files.length} file{d.files.length === 1 ? '' : 's'}{d.props.length ? ` · ${d.props.length} prop${d.props.length === 1 ? '' : 's'}` : ''}{copyOf ? ` · a copy of ${copyOf}` : ''}{:else}{loading ? 'loading…' : '\u00a0'}{/if}</div>
         </div>
         <div class="row">
+          {#if d}<button onclick={pickCopy} disabled={!!canCopy || copying} title={canCopy || 'Puts one of the other parks in this place'}>Replace with a copy of…</button>{/if}
+          {#if d && matchChanged && !canCopy}<button onclick={putBack} disabled={copying} title="Puts the park's own file for matches back, with its light and ball">Restore {d.name}</button>{/if}
           {#if shownFile && editable && entry !== null}<a class="btn" href={urls.scene(entry)} title="The whole park as one glTF model">Download model</a>{/if}
           <button onclick={exportAll} disabled={!entry} title="Writes the shown file's models (glTF and OBJ) and its textures as PNG into the extracted folder">Export this file</button>
           <button onclick={exportDolphin} disabled={!entry} title="Writes the shown file's textures with Dolphin's dump names into extracted/dolphin, in a folder named after the game's ID that you can drop into Dolphin's Load/Textures">Dolphin texture pack</button>
@@ -152,7 +189,7 @@
         </div>
         {#if entry !== null && shownFile && park && editable}
           {#key d.id}
-            <ParkEditor stadium={d} {entry} night={!!shownFile.sky?.night} {park} onpark={p => (park = p)} />
+            <ParkEditor stadium={d} {entry} night={!!shownFile.sky?.night} {park} onpark={p => (park = p)} bind:copyOf />
           {/key}
         {:else if entry !== null && shown}
           {#key entry}
@@ -174,18 +211,18 @@
       {#if entry !== null && shown}
         <section class="block">
           <h2>Textures</h2>
-          {#await api.entry(entry)}
+          {#if textures?.entry !== entry}
             <div class="dim">loading…</div>
-          {:then e}
+          {:else}
             <div class="texgrid">
-              {#each e.textures as t}
+              {#each textures.list as t}
                 <a class="tex" href={to('file', entry)} title={`#${t.n} ${t.width}×${t.height} ${t.fmt}`}>
-                  <div class="checker"><img loading="lazy" src={urls.tex(entry, t.n)} alt="" style="max-width:128px;max-height:128px"></div>
+                  <div class="checker"><img loading="lazy" src={urls.tex(entry, t.n) + '&v=' + textures.version} alt="" style="max-width:128px;max-height:128px"></div>
                   <span class="dim small">{t.width}×{t.height} {t.fmt}</span>
                 </a>
               {/each}
             </div>
-          {/await}
+          {/if}
         </section>
       {/if}
 
@@ -232,6 +269,16 @@
     {/if}
   {/if}
 </div>
+
+{#if picking && d}
+  {@const others = modesOf(d.files.slice(1))}
+  <CopyDialog title={`Replace ${d.name} with a copy of…`} items={picks} onclose={() => (picking = false)} onpick={p => swapped(api.copyPark(d!.id, p.id))}>
+    {#snippet about(p)}
+      <p>The copy has the model, sky, textures, walls, light and ball bounce of {p ? p.name : 'the park you pick'}, as it is now. You can edit it without changing the other one.</p>
+      <p>The hazards and props of {d!.name}, its sounds, its name and its menu picture stay. The page then lists what doesn't fit into the copy.{others ? ` The ${others} version${others.includes(' and ') ? 's keep their' : ' keeps its'} own file.` : ''}</p>
+    {/snippet}
+  </CopyDialog>
+{/if}
 
 <style>
   .pagehead input[type="search"] { min-width: 240px; }

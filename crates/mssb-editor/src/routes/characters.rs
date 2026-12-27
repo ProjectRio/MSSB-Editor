@@ -49,7 +49,7 @@ pub fn post_clone(ctx: &Ctx, req: &Req, _p: &Params) -> ApiResult {
         stale.extend(st.clone_ids());
         stale.iter().for_each(|&id| st.forget(id));
         let name = |n: usize| SLOT_NAMES.get(n).copied().unwrap_or_default();
-        let what = What::new(format!("Clone {} over", name(source)), name(target));
+        let what = What::new(format!("Copy {} over", name(source)), name(target));
         undo::done(ctx, st, what, before);
     }
     let mut out: Value = serde_json::to_value(&result)?;

@@ -42,9 +42,20 @@ export function fenceAt(f: Fence, by: FenceMove[]): (angle: number) => { far: nu
   }
 }
 
-/** Where the points of a park go whose fence stands at `from` and is to stand at `to`. */
+/** How far from home the fence is that the game has in this place, when another one is there. */
+export function slotFence(f: Fence): ((angle: number) => number) | null {
+  const c = f.slot
+  if (!c?.length) return null
+  return angle => {
+    const after = c.findIndex(k => k[0] > angle), j = after < 0 ? 0 : after, i = (j + c.length - 1) % c.length
+    return line(c[i][0], c[i][1], c[j][0], c[j][1], angle)
+  }
+}
+
+/** Where the points of a park go whose fence stands at `from` and is to stand at `to`. Nowhere
+ *  when the park is still the one with another fence, just before its copy or original is read. */
 export function bend(f: Fence, from: FenceMove[], to: FenceMove[]): Bend | null {
-  if (from.every((m, i) => m.out === to[i].out && m.lift === to[i].lift)) return null
+  if (from.length !== to.length || from.every((m, i) => m.out === to[i].out && m.lift === to[i].lift)) return null
   const a = spread(f, from), b = spread(f, to)
   const c = f.corners.map((k, i) => ({ angle: k.angle, far: k.far + a[i].out, top: k.top + a[i].lift, out: b[i].out - a[i].out, lift: b[i].lift - a[i].lift }))
   return (x, y, z) => {

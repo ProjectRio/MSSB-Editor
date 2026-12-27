@@ -7,19 +7,20 @@
   import { go, to } from './router.svelte'
   import { register } from './unsaved.svelte'
   import { modesOf, type Action, type ListGroup, type Row } from './parts'
-  import { bend, direction, fenceAt } from './fence'
+  import { bend, direction, fenceAt, slotFence } from './fence'
   import type { TagLegend } from './scene3d'
   import ActionBar from './ActionBar.svelte'
   import Inspector from './Inspector.svelte'
   import PartList from './PartList.svelte'
   import ParkScene, { around, type Layers, type SceneAim, type SceneFence, type SceneItem } from './ParkScene.svelte'
 
-  let { stadium, entry, night, park, onpark }: {
+  let { stadium, entry, night, park, onpark, copyOf = $bindable(null) }: {
     stadium: StadiumDetail
     entry: number                   // the park's file that is shown
     night: boolean
     park: Park
     onpark: (p: Park) => void       // the park as it is after a save
+    copyOf?: string | null          // the park that this one was replaced with
   } = $props()
 
   /** A thing as it is on this page. */
@@ -70,6 +71,7 @@
     if (my !== reads) return
     if (f && f.stamp !== bent.stamp) bent = startFence(f)   // else a save was refused, and the edits stay
     fence = f; fenceRead = true
+    copyOf = f?.copy_of ?? null
   }
   $effect(() => { void app.undos; void stadium.id; untrack(readFence) })
   /** The fence, when the file that is shown has it. */
@@ -229,6 +231,29 @@
       return out || into ? [{ id: i.id, name: nameOf(k, i, n), at: [i.pos[0], i.pos[2]], text: out ? 'is now in the fence or behind it' : 'is now in the fence or in front of it' }] : []
     }))
   })
+  // Things that stood inside the park's own fence and are behind the one that is there now, or the
+  // other way round. Each comes with a place that fits.
+  const unfit = $derived.by(() => {
+    const f = here, own = f && slotFence(f)
+    if (!f || !own || bent.stamp !== f.stamp) return []
+    const now = fenceAt(f, bent.points)
+    return kinds.flatMap(k => (drafts[k.id] ?? []).flatMap((i, n) => {
+      const [x, , z] = i.pos, a = direction(x, z), r = Math.hypot(x, z)
+      const was = own(a), is = now(a).far
+      if (r < 1) return []
+      const out = r < was && r > is - 1, into = r >= was && r < is + 1
+      if (!out && !into) return []
+      const far = out ? Math.min(r * is / was, is - 3) : is + Math.max(r - was, 2)
+      const c = (v: number) => Math.round(v * far / r * 100) / 100
+      return [{ id: i.id, name: nameOf(k, i, n), at: [x, z], to: [c(x), c(z)], text: out ? 'is behind the fence' : 'is in front of the fence' }]
+    }))
+  })
+  function fit() {
+    for (const c of unfit) {
+      const i = find(c.id)!
+      i.pos = [c.to[0], i.pos[1], c.to[1]]
+    }
+  }
   const STILL = (f: Fence): FenceMove[] => f.points.map(() => ({ out: 0, lift: 0 }))
   /** Moves them by as much as the park around them. */
   function along() {
@@ -238,7 +263,7 @@
       if (to) i.pos = [Math.round(to[0] * 100) / 100, i.pos[1], Math.round(to[2] * 100) / 100]
     }
   }
-  const sceneFence = $derived<SceneFence | null>(here && bent.stamp === here.stamp ? { f: here, points: bent.points.map(p => ({ ...p })), picture: bent.picture, shown: fenceShown, marks: [...problems.flatMap(p => p.at ? [p.at] : []), ...crossed.map(c => c.at)] } : null)
+  const sceneFence = $derived<SceneFence | null>(here && bent.stamp === here.stamp ? { f: here, points: bent.points.map(p => ({ ...p })), picture: bent.picture, shown: fenceShown, marks: [...problems.flatMap(p => p.at ? [p.at] : []), ...crossed.map(c => c.at), ...unfit.map(c => c.at)] } : null)
 
   const PARK = 'the-park'
   const parkRules = $derived(rulesOf(undefined))
@@ -524,6 +549,14 @@
   {#if crossed.length}<button class="chip" onclick={along}>Move {crossed.length > 1 ? 'them' : 'it'} along with the fence</button>{/if}
 {/if}
 
+{#if unfit.length}
+  <p class="small fit">{copyOf ? `The park is a copy of ${copyOf}, and these stand where ${stadium.name} had room for them:` : 'The fence is another one now, and these stand where the old one had room for them:'}</p>
+  <ul class="problems small">
+    {#each unfit as c (c.id)}<li><button class="link" onclick={() => select(c.id, true)}>{c.name}</button> {c.text}.</li>{/each}
+  </ul>
+  <button class="chip" disabled={!editable.ok} onclick={fit}>Move {unfit.length > 1 ? 'them' : 'it'} to where {unfit.length > 1 ? 'they fit' : 'it fits'}</button>
+{/if}
+
 <div class="savebar" role="status">
   {#if count}
     <span>{count} edit{count === 1 ? '' : 's'} not saved</span>
@@ -547,6 +580,7 @@
   .over { position: absolute; inset: 8px 8px auto 8px; display: flex; gap: 6px; flex-wrap: wrap; pointer-events: none; }
   .over .chip { pointer-events: auto; opacity: .92; }
   .push { flex: 1; }
+  .fit { margin: 8px 0 0; color: var(--warn); }
   .problems { margin: 8px 0; padding-left: 18px; color: var(--warn); }
   .problems .link { padding: 0; border: 0; background: none; color: inherit; text-decoration: underline; }
   .savebar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 8px; min-height: 34px; }

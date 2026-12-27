@@ -504,6 +504,58 @@ fn every_kind_of_edit_can_be_undone() {
         }}),
     );
 
+    // a park replaced with a copy of another, whose fence moves like its own (one that fits
+    // into its place, so that nothing is added to ZZZZ.dat)
+    {
+        let file = id_of("stadium/bowsers_castle.dat");
+        let swap = "/api/stadiums/1/copy";
+        let line = "/api/stadiums/1/fence";
+        let (file_was, line_was) = (data(file), get_json(line));
+        let tables = || get_json("/api/modified")["tables"].clone();
+        let tables_was = tables();
+        post(swap, &json!({"from": 5}));
+        let copied = data(file);
+        assert_ne!(copied, file_was);
+        assert_ne!(tables(), tables_was);
+        let now = get_json(line);
+        assert_eq!(now["copy_of"], json!("DK Jungle"));
+        assert_eq!(now["changed"], json!(false));
+        assert!(now["slot"].as_array().unwrap().len() > 8);
+        let points = now["points"].as_array().unwrap().iter();
+        let moves = points.map(|p| match p["free"] == true {
+            true => json!({"out": 5.0, "lift": 1.0}),
+            false => json!({"out": 0.0, "lift": 0.0}),
+        });
+        let kinds = now["stretches"].as_array().unwrap().iter();
+        let bend = json!({
+            "stamp": now["stamp"], "points": moves.collect::<Vec<_>>(),
+            "surfaces": kinds.map(|s| s["surface"].clone()).collect::<Vec<_>>(), "picture": true,
+        });
+        let parts = "/api/stadiums/1/parts";
+        post(
+            parts,
+            &json!({"stamp": get_json(parts)["stamp"], "fence": bend}),
+        );
+        let bent = get_json(line);
+        assert_eq!(bent["copy_of"], json!("DK Jungle"));
+        assert_eq!(bent["changed"], json!(true));
+        // the fence of the copied park, not of the one that was here
+        post(&format!("{line}/restore"), &json!({}));
+        assert_eq!(get_json(line)["points"], now["points"]);
+        assert_eq!(get_json(line)["changed"], json!(false));
+        for _ in 0..3 {
+            post("/api/undo", &json!({}));
+        }
+        assert_eq!(data(file), file_was);
+        assert_eq!((get_json(line), tables()), (line_was, tables_was.clone()));
+        post("/api/redo", &json!({}));
+        assert_eq!(data(file), copied);
+        post(&format!("{swap}/restore"), &json!({}));
+        assert_eq!((data(file), tables()), (file_was, tables_was));
+        let (status, _) = send("POST", swap, "", json!({"from": 6}).to_string().into());
+        assert_eq!(status, 400);
+    }
+
     // a model from its own export, twice: the file must not grow each time
     let park = id_of("stadium/mario_stadium.dat");
     let field = format!("/api/entry/{park}/model/3");
