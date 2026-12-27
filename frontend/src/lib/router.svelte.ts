@@ -1,8 +1,8 @@
 // Where the user is, kept in the address (#/characters/3) so Back and Forward work.
 import { mayGo, type Question } from './unsaved.svelte'
-export type PageId = 'home' | 'characters' | 'stadiums' | 'objects' | 'pictures' | 'music' | 'sounds' | 'text'
+export type PageId = 'characters' | 'stadiums' | 'objects' | 'pictures' | 'music' | 'sounds' | 'text'
   | 'movies' | 'values' | 'files' | 'file' | 'changes' | 'settings'
-export const PAGES: PageId[] = ['home', 'characters', 'stadiums', 'objects', 'pictures', 'music', 'sounds', 'text',
+export const PAGES: PageId[] = ['characters', 'stadiums', 'objects', 'pictures', 'music', 'sounds', 'text',
   'movies', 'values', 'files', 'file', 'changes', 'settings']
 
 function parse(): { page: PageId; id: string; tab: string } {
@@ -11,11 +11,11 @@ function parse(): { page: PageId; id: string; tab: string } {
   const page = (cut < 0 ? path : path.slice(0, cut)) as PageId
   let id = cut < 0 ? '' : path.slice(cut + 1)
   try { id = decodeURIComponent(id) } catch { /* a stray % typed by hand: use it as it is */ }
-  return PAGES.includes(page) ? { page, id, tab } : { page: 'home', id: '', tab: '' }
+  return PAGES.includes(page) ? { page, id, tab } : { page: 'files', id: '', tab: '' }
 }
 
 class Router {
-  page = $state<PageId>('home')
+  page = $state<PageId>('files')
   id = $state('')    // what is open on the page: a character's number, a file's id, a table's key, a folder
   tab = $state('')   // the part of the page that is open
   // Which step of the history the page shows. Each step carries its number, so a change that

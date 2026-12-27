@@ -6,7 +6,6 @@
   import Search from './lib/Search.svelte'
   import PlayBar from './lib/PlayBar.svelte'
   import UndoBar from './lib/UndoBar.svelte'
-  import Home from './lib/Home.svelte'
   import Characters from './lib/Characters.svelte'
   import Stadiums from './lib/Stadiums.svelte'
   import Objects from './lib/Objects.svelte'
@@ -88,11 +87,12 @@
 
 <div class="body">
   <nav aria-label="Sections">
-    <a class="brand" href={to('home')} class:on={section === 'home'}>MSSB Editor</a>
+    <a class="brand" href={to('files')}>MSSB Editor</a>
     {#each PLACES as p}<a href={to(p.page)} class:on={section === p.page} class:off={!ok} aria-current={section === p.page ? 'page' : undefined}>{p.label}</a>{/each}
     <hr>
     <a href={to('files')} class:on={section === 'files'} class:off={!ok}>All files</a>
     <span class="grow"></span>
+    {#if ok && !app.canEdit && !app.loading}<a class="prepare small" href={to('settings')} title={app.game?.writable ? 'Only music can be changed so far' : 'This game can be looked at, and not changed'}>{app.game?.writable ? 'Only music can be changed' : 'View only'}: prepare it for editing</a>{/if}
     <a class="game" href={to('settings')} class:on={section === 'settings'} title={app.game?.setting ?? ''}>
       <span>Game and settings</span>
       <span class="dim small">{#if app.loading}Opening…{:else if ok}{source}{app.game?.version ? ' · ' + app.game.version : ''}{app.canEdit ? '' : app.game?.writable ? ' · music only' : ' · view only'}{:else}{app.game?.takes_disc ? 'Decomp folder · needs your disc image' : 'No game open'}{/if}</span>
@@ -115,10 +115,9 @@
     {:else if router.page === 'text'}<TextPage />
     {:else if router.page === 'movies'}<Movies />
     {:else if router.page === 'values'}<Values />
-    {:else if router.page === 'files'}<Files />
     {:else if router.page === 'file'}{#key router.id}<FilePage id={+router.id} />{/key}
     {:else if router.page === 'changes'}<Changes />
-    {:else}<Home />{/if}
+    {:else}<Files />{/if}
     {/key}
     {/if}
   </main>
@@ -138,6 +137,7 @@
   nav a.off { color: var(--dim); pointer-events: none; }
   nav .brand { font-weight: 600; margin-bottom: 6px; }
   nav hr { width: calc(100% - 20px); border: none; border-top: 1px solid var(--line); margin: 8px 10px; }
+  .prepare { border: 1px solid var(--line); margin-bottom: 6px; color: var(--acc) !important; }
   .grow { flex: 1; }
   .game { display: flex; flex-direction: column; line-height: 1.3; }
   main { flex: 1; min-width: 0; min-height: 0; overflow: auto; display: flex; flex-direction: column; }

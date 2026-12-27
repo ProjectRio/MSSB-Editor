@@ -3,15 +3,13 @@
 This page describes each page of the editor and what it offers. You browse by what a
 thing is, and never need to know which file it is in:
 
-- **Home**: a tile for each kind of thing, and a shortcut to every character
-  and stadium.
 - **Characters**, **Stadiums**, **Objects** (balls, items and other models),
   **Pictures** (every texture, filtered by owner, with multi-select download),
   **Music**, **Sounds**, **Text** (searchable), **Movies** and **Game values**:
   a gallery or list of each kind. A character's page has its model,
   animations, colours, voices, stats and files together. A stadium's has the
   park, its props and how the ball bounces there.
-- **All files**: every indexed file, as a folder tree under the decomp's names,
+- **All files**, where the editor opens: every indexed file, as a folder tree under the decomp's names,
   or as a list. The technical view adds ids, offsets, sizes and sorting. The
   archive map is described below. Add a file... (where the game takes added
   files) puts a file of your own in the game, for your C code to load.
@@ -30,8 +28,9 @@ thing is, and never need to know which file it is in:
   after the edit is left as it is.
 - **Game and settings**: three parts. **Game** shows what is open and its next
   step, and opens a disc image, an extracted folder or a copy of mssb-dtk.
-  **Emulator** sets what Play starts (Dolphin or Rio). **Updates** checks for a
-  new version.
+  **Emulator** sets what Play starts (Dolphin or Rio), and whether all of it shows or
+  only the game's window. **Updates** checks for a new version. A game that can only be
+  looked at has a link to this page above its name in the side column.
 
 The archive map in **All files** is a strip of ZZZZ.dat with every file drawn
 to scale and coloured by kind, gaps dark. Hovering names a block, clicking

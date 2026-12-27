@@ -1,4 +1,4 @@
-// The kinds of things the game holds: what the sidebar, Home and search are made of.
+// The kinds of things the game holds: what the sidebar and search are made of.
 import type { EntrySummary } from './api'
 import { app } from './state.svelte'
 import { to, type PageId } from './router.svelte'
