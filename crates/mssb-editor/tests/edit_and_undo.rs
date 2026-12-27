@@ -371,6 +371,34 @@ fn every_kind_of_edit_can_be_undone() {
     let t = post(&named.replace("table?", "table/restore?"), &json!({}));
     assert_eq!(t["values"], t["original"]);
 
+    // what stands in a park: one Thwomp moved, one deleted, one added
+    let castle = "/api/stadiums/1/parts";
+    let castle_was = get_json(castle);
+    let of = |p: &Value| p["kinds"][0]["parts"].as_array().unwrap().clone();
+    let mut now = of(&castle_was);
+    let count = now.len();
+    now[0]["pos"] = json!([1.25, 10.0, -40.5]);
+    now.remove(1);
+    now.push(castle_was["kinds"][0]["new"].clone());
+    for t in &mut now {
+        t["from"] = t["row"].clone();
+    }
+    let edit = json!({"stamp": castle_was["stamp"], "kinds": {"thwomps": now}});
+    let made = post(castle, &edit);
+    let thwomps = of(&made);
+    assert_eq!(thwomps.len(), count);
+    assert_eq!(thwomps[0]["pos"], json!([1.25, 10.0, -40.5]));
+    assert_eq!(thwomps[1]["pos"], of(&castle_was)[2]["pos"]);
+    assert_eq!(thwomps[count - 1]["pos"], of(&castle_was)[0]["pos"]);
+    // the same page again, which doesn't know of that
+    let (status, out) = send("POST", castle, "", edit.to_string().into());
+    let out = String::from_utf8_lossy(&out).into_owned();
+    assert!(status == 400 && out.contains("has changed"), "{out}");
+    let full = json!({"stamp": made["stamp"], "kinds": {"thwomps": vec![now[0].clone(); 11]}});
+    let (status, out) = send("POST", castle, "", full.to_string().into());
+    let out = String::from_utf8_lossy(&out).into_owned();
+    assert!(status == 400 && out.contains("room for 10"), "{out}");
+
     // a model from its own export, twice: the file must not grow each time
     let park = id_of("stadium/mario_stadium.dat");
     let field = format!("/api/entry/{park}/model/3");
@@ -527,6 +555,8 @@ fn every_kind_of_edit_can_be_undone() {
     restore(mario);
     restore(red_toad);
     post(&key.replace("table?", "table/restore?"), &json!({}));
+    let back = post(&format!("{castle}/restore"), &json!({"kinds": ["thwomps"]}));
+    assert_eq!(back["kinds"], castle_was["kinds"]);
     restore(hands);
     post(&format!("/api/music/restore?track={track}"), &json!({}));
     restore(group);

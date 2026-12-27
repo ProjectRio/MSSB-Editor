@@ -9,6 +9,15 @@ v1.0 is the next release. In it, the characters, stadiums, objects, pictures, mu
 sounds, text and numbers of the game can all be changed. What it leaves out is under
 [After v1.0](#after-v10).
 
+- [ ] **The stadium editor.** Every asset page is to work like this: the thing in the
+      middle, its parts on the left, the selected part's settings on the right, and the same
+      buttons to add, duplicate, replace, delete and restore. Stadiums come first:
+  - [ ] What stands in a park: move, turn, add, delete. Built, and waits for a person's test.
+  - [ ] How it behaves: ball bounce, Thwomp and fireball speeds, the sandstorms' paths.
+  - [ ] Walls: drag a stretch of fence, change its height and surface, see how far from home
+        it is, with the checks of a replaced mesh shown in the park.
+  - [ ] Foul ground: see it, and change what the game reads from the park's file. Moving the
+        foul lines themselves takes a code mod.
 - [ ] **Songs from a real music program.** The MIDI import works with test files. A song
       exported from Ableton Live still has to be tried in the game.
 - [ ] **A person's test of the packaged app**, with what a script couldn't do: the file
@@ -16,10 +25,13 @@ sounds, text and numbers of the game can all be changed. What it leaves out is u
 
 ## After v1.0
 
+- [ ] **Stadium changes that need code:** more of a thing than its table holds, things from
+      another park, hiding a park's own props.
+- [ ] **The same kind of page for the rest:** characters, objects, pictures, sounds, music,
+      text.
 - [ ] **New stadiums and characters**, beside the ones the game has. They need rows in
       many of the code's tables, places on the select screens, and for a character more
       room in the save.
-- [ ] **Hiding a park's own props.** It needs a change to the game's code.
 - [ ] **Movies:** replacing them.
 - [ ] **The demos' text.** Both kiosk demos encode their strings as proportional-font
       cells (the US demo too, at cell ids from 0x154 up), and `Store::font` does not find

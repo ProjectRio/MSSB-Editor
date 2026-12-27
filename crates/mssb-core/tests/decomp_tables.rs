@@ -7,6 +7,7 @@
 use std::path::PathBuf;
 
 use mssb_core::game::Game;
+use mssb_core::park_parts;
 use mssb_core::store::Store;
 use mssb_core::values::Values;
 
@@ -29,5 +30,15 @@ fn the_source_says_what_the_disc_holds() {
         let changed = values.modified();
         let n = changed.len();
         assert!(changed.is_empty(), "{release}, {n} tables: {changed:?}");
+        for sid in 0..7 {
+            let park = park_parts::park(&st.game, &st.layout, sid).unwrap();
+            assert_eq!(park.why, None, "{release}: park {sid}");
+            assert_eq!(park.points.len(), 14, "{release}: park {sid}");
+            for k in park.kinds {
+                assert!(k.edit.ok && !k.changed, "{release}: {} {:?}", k.id, k.edit);
+                let n = k.parts.len();
+                assert!(n > 0 && n >= k.min && n <= k.max, "{release}: {n} {}", k.id);
+            }
+        }
     }
 }

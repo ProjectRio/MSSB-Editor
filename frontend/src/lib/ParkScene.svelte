@@ -1,0 +1,357 @@
+<script lang="ts" module>
+  /** A thing drawn in the park: every model of `urls` at one place. */
+  export interface SceneItem { id: string; urls: string[]; pos: number[]; rot: number; scale: number[]; area: number[][] }
+  /** What of the park is drawn. */
+  export interface Layers { field: boolean; ground: boolean; foul: boolean; scenery: boolean; points: boolean }
+</script>
+
+<script lang="ts">
+  // A park in 3D, with the things that stand in it. Click one to select it, and drag its
+  // handles to move or turn it. It draws what it is given and says what was asked for.
+  import { onMount } from 'svelte'
+  import * as THREE from 'three'
+  import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
+  import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js'
+  import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
+  import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js'
+  import { urls, type ParkPoint } from './api'
+  import { modelLoader } from './layers'
+  import { collisionMesh, disposeScene, dress, FlyCamera, isGlare, isSky, nearPlane, type CollisionJson, type TagLegend } from './scene3d'
+
+  let { entry, items, scenery = [], points = [], layers, selected, mode, height, turn, animate = true, lit = true, legend = $bindable([]), names = $bindable({}), onselect, onmove, onkey }: {
+    entry: number
+    items: SceneItem[]
+    scenery?: string[]              // models that stand where their file puts them
+    points?: ParkPoint[]
+    layers: Layers
+    selected: string | null
+    mode: 'move' | 'turn' | null    // which handles the selected thing has
+    height: boolean                 // whether it can be moved up and down
+    turn: boolean
+    animate?: boolean
+    lit?: boolean
+    legend?: TagLegend[]
+    names?: Record<string, string>
+    onselect: (id: string | null) => void
+    onmove: (id: string, pos: number[], rot: number) => void
+    onkey?: (e: KeyboardEvent) => void
+  } = $props()
+
+  const RADIUS = 200                // about the size of a park, which sets how fast the camera flies
+  const IDLE = /taiki|normal|kihon|walk/   // of a thing's several animations, the one it rests in
+  const DEG = Math.PI / 180
+
+  let canvas: HTMLCanvasElement
+  let msg = $state('loading…')
+  let ready = $state(false)
+  let renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera, controls: OrbitControls, gizmo: TransformControls
+  const scene = new THREE.Scene()
+  const thingsRoot = new THREE.Group(), sceneryRoot = new THREE.Group(), pointsRoot = new THREE.Group()
+  let field = $state.raw<THREE.Object3D | null>(null)
+  let ground = $state.raw<THREE.Group | null>(null), foul = $state.raw<THREE.Group | null>(null)
+  let alive = true
+  let dragging = false
+
+  /** One thing in the scene. Its models are children, and its outline is as large as they are. */
+  class Holder {
+    group = new THREE.Group()
+    area: THREE.LineLoop | null = null
+    outline: THREE.Box3Helper | null = null
+    mixers: THREE.AnimationMixer[] = []
+    key: string | null = null
+  }
+  const holders = new Map<string, Holder>()
+  const loaded = new Map<string, Promise<GLTF>>()
+  function glb(url: string) {
+    let p = loaded.get(url)
+    if (!p) loaded.set(url, p = modelLoader().loadAsync(url))
+    return p
+  }
+
+  /** A copy of a model, dressed, with its resting animation. */
+  function stand(g: GLTF, into: THREE.Group, mixers: THREE.AnimationMixer[]) {
+    const copy = SkeletonUtils.clone(g.scene)
+    dress(copy, 1e5, { lit, wire: false })   // drawn after the park it stands in
+    into.add(copy)
+    const clip = g.animations.find(a => IDLE.test(a.name)) ?? g.animations[0]
+    if (clip) { const m = new THREE.AnimationMixer(copy); m.clipAction(clip).play(); m.update(0); mixers.push(m) }
+  }
+
+  onMount(() => {
+    renderer = new THREE.WebGLRenderer({ canvas, antialias: true })
+    renderer.setPixelRatio(devicePixelRatio)
+    scene.background = new THREE.Color(0x101216)
+    camera = new THREE.PerspectiveCamera(45, 1, 0.1, 100000)
+    controls = new OrbitControls(camera, canvas)
+    controls.zoomToCursor = true
+    controls.zoomSpeed = 1.4
+    controls.maxDistance = 1500
+    const fly = new FlyCamera(canvas, camera, controls, () => RADIUS)
+    // a soft ambient plus a headlight riding on the camera, for the lit materials
+    scene.add(new THREE.AmbientLight(0xffffff, 1.6))
+    const head = new THREE.DirectionalLight(0xffffff, 1.8); head.position.set(0.3, 0.6, 1); camera.add(head); scene.add(camera)
+    scene.add(thingsRoot, sceneryRoot, pointsRoot)
+    gizmo = new TransformControls(camera, canvas)
+    gizmo.setSize(0.9)
+    scene.add(gizmo.getHelper())
+    gizmo.addEventListener('dragging-changed', e => { dragging = !!e.value; controls.enabled = !dragging })
+    gizmo.addEventListener('objectChange', moved)
+    reset()
+    ready = true
+    const clock = new THREE.Clock()
+    let w = 0, h = 0
+    const tick = () => {
+      if (!alive) return
+      if (canvas.clientWidth !== w || canvas.clientHeight !== h) {
+        w = canvas.clientWidth; h = canvas.clientHeight
+        if (w && h) { renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix() }
+      }
+      const dt = clock.getDelta()
+      if (animate) {
+        for (const x of holders.values()) for (const m of x.mixers) m.update(dt)
+        for (const g of sceneryRoot.children) for (const m of (g.userData.mixers ?? []) as THREE.AnimationMixer[]) m.update(dt)
+      }
+      fly.update(dt)
+      nearPlane(camera, controls, RADIUS)
+      controls.update()
+      renderer.render(scene, camera)
+      requestAnimationFrame(tick)
+    }
+    tick()
+    return () => {
+      alive = false
+      gizmo.detach()
+      gizmo.dispose()
+      disposeScene(scene, renderer)
+    }
+  })
+
+  // the park itself, and what a ball hits
+  let loads = 0
+  $effect(() => {
+    if (!ready) return
+    const my = ++loads, e = entry
+    msg = 'loading…'
+    modelLoader().loadAsync(urls.scene(e)).then(g => {
+      if (my !== loads || !alive) return
+      if (field) scene.remove(field)
+      dress(g.scene, 0, { lit, wire: false })
+      scene.add(g.scene)
+      field = g.scene
+      msg = ''
+    }, err => { if (my === loads) msg = 'could not load the park: ' + err })
+    fetch(urls.collision(e)).then(r => r.json()).then((j: CollisionJson) => {
+      if (my !== loads || !alive) return
+      for (const g of [ground, foul]) if (g) scene.remove(g)
+      // the high bit of a surface marks it as foul
+      const only = (want: boolean) => {
+        const at = j.tags.flatMap((t, i) => !!(t & 0x80) === want ? [i] : [])
+        return collisionMesh({ triangles: at.map(i => j.triangles[i]), tags: at.map(i => j.tags[i]), names: j.names })
+      }
+      const [a, b] = [only(false), only(true)]
+      scene.add(a.group, b.group)
+      ground = a.group; foul = b.group
+      legend = [...a.legend, ...b.legend]
+      names = j.names ?? {}
+    }).catch(() => { legend = [] })
+  })
+  $effect(() => { const on = layers.field; if (field) field.visible = on })
+  $effect(() => { const on = layers.ground; if (ground) ground.visible = on })
+  $effect(() => { const on = layers.foul; if (foul) foul.visible = on })
+  $effect(() => { sceneryRoot.visible = layers.scenery })
+  $effect(() => { pointsRoot.visible = layers.points })
+  $effect(() => {
+    const on = lit
+    scene.traverse(o => { const ms = o.userData?.mats; if (ms) (o as THREE.Mesh).material = on ? ms.lit : ms.unlit })
+  })
+
+  // the props that stand where their file puts them
+  $effect(() => {
+    if (!ready) return
+    const want = new Set(scenery)
+    for (const g of [...sceneryRoot.children]) if (!want.has(g.name)) sceneryRoot.remove(g)
+    for (const url of want) {
+      if (sceneryRoot.children.some(g => g.name === url)) continue
+      const g = new THREE.Group(); g.name = url; g.userData.mixers = []
+      sceneryRoot.add(g)
+      glb(url).then(m => { if (alive && g.parent) stand(m, g, g.userData.mixers) }, () => {})
+    }
+  })
+
+  // bases and fielders: a dot on the ground with its name
+  function label(text: string, colour: string) {
+    const c = document.createElement('canvas'); c.width = 256; c.height = 64
+    const x = c.getContext('2d')!
+    x.font = '600 30px system-ui, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'
+    x.lineWidth = 6; x.strokeStyle = '#101216'; x.strokeText(text, 128, 32)
+    x.fillStyle = colour; x.fillText(text, 128, 32)
+    const map = new THREE.CanvasTexture(c); map.colorSpace = THREE.SRGBColorSpace
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map, depthTest: false, sizeAttenuation: false }))
+    s.scale.set(0.16, 0.04, 1); s.center.set(0.5, -0.2); s.renderOrder = 3e5
+    return s
+  }
+  $effect(() => {
+    pointsRoot.clear()
+    for (const p of points) {
+      const colour = p.what === 'base' ? '#ffffff' : '#7ec8a0'
+      const dot = new THREE.Mesh(new THREE.CircleGeometry(0.7, 20).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: colour, depthTest: false, transparent: true }))
+      dot.position.set(p.pos[0], 0.1, p.pos[1]); dot.renderOrder = 3e5
+      const l = label(p.name, colour); l.position.copy(dot.position)
+      pointsRoot.add(dot, l)
+    }
+  })
+
+  function build(h: Holder, it: SceneItem, key: string) {
+    h.key = key
+    Promise.all(it.urls.map(u => glb(u).catch(() => null))).then(all => {
+      if (!alive || h.key !== key) return
+      h.group.clear(); h.mixers = []
+      const inner = new THREE.Group()
+      for (const g of all) if (g) stand(g, inner, h.mixers)
+      // still something to click when there is nothing to draw
+      if (!inner.children.length) inner.add(new THREE.Mesh(new THREE.OctahedronGeometry(1.2), new THREE.MeshBasicMaterial({ color: 0xe6b450 })))
+      inner.updateMatrixWorld(true)
+      h.outline = new THREE.Box3Helper(new THREE.Box3().setFromObject(inner).expandByScalar(0.1), 0x5aa9ff)
+      // over everything, so that what lies in the ground is found too
+      const line = h.outline.material as THREE.LineBasicMaterial
+      line.depthTest = false; line.transparent = true
+      h.outline.renderOrder = 4e5
+      h.outline.visible = selected === it.id
+      h.group.add(inner, h.outline)
+    })
+  }
+
+  $effect(() => {
+    if (!ready) return
+    const want = new Set(items.map(i => i.id))
+    for (const [id, h] of holders) if (!want.has(id)) {
+      if (gizmo.object === h.group) gizmo.detach()
+      h.key = null
+      thingsRoot.remove(h.group)
+      if (h.area) thingsRoot.remove(h.area)
+      holders.delete(id)
+    }
+    for (const it of items) {
+      let h = holders.get(it.id)
+      if (!h) { h = new Holder(); h.group.userData.id = it.id; holders.set(it.id, h); thingsRoot.add(h.group) }
+      const key = it.urls.join('|')
+      if (h.key !== key) build(h, it, key)
+      h.group.position.fromArray(it.pos)
+      h.group.rotation.set(0, it.rot * DEG, 0)
+      h.group.scale.fromArray(it.scale)
+      if (h.area) { thingsRoot.remove(h.area); h.area.geometry.dispose(); h.area = null }
+      if (it.area.length === 4) {
+        // the game doesn't keep the corners in one order: go around the middle
+        const mid = [0, 1].map(n => it.area.reduce((t, c) => t + c[n], 0) / 4)
+        const turn = (c: number[]) => Math.atan2(c[1] - mid[1], c[0] - mid[0])
+        const at = [...it.area].sort((a, b) => turn(a) - turn(b)).map(c => new THREE.Vector3(c[0], 0.3, c[1]))
+        h.area = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(at), new THREE.LineBasicMaterial({ color: 0xe6b450, depthTest: false, transparent: true }))
+        h.area.renderOrder = 3e5
+        thingsRoot.add(h.area)
+      }
+    }
+  })
+
+  // the handles of what is selected
+  $effect(() => {
+    if (!ready) return
+    void items
+    for (const [id, h] of holders) if (h.outline) h.outline.visible = id === selected
+    const h = selected ? holders.get(selected) : undefined
+    if (!h || !mode || (mode === 'turn' && !turn)) { gizmo.detach(); return }
+    gizmo.setMode(mode === 'turn' ? 'rotate' : 'translate')
+    gizmo.showX = gizmo.showZ = mode === 'move'
+    gizmo.showY = mode === 'turn' || height
+    if (gizmo.object !== h.group) gizmo.attach(h.group)
+  })
+
+  function moved() {
+    const o = gizmo.object
+    const it = o && items.find(i => i.id === selected)
+    if (!o || !it) return
+    const round = (v: number) => Math.round(v * 1000) / 1000
+    if (mode === 'move') { onmove(it.id, o.position.toArray().map(round), it.rot); return }
+    // the shortest way from the turn it had, so that it doesn't jump by a whole turn
+    const now = 2 * Math.atan2(o.quaternion.y, o.quaternion.w) / DEG
+    const by = ((now - it.rot) % 360 + 540) % 360 - 180
+    onmove(it.id, it.pos, Math.round((it.rot + by) * 10) / 10)
+  }
+
+  // a click, as opposed to the drag that turns the view
+  let down: { x: number; y: number; gizmo: boolean } | null = null
+  const ray = new THREE.Raycaster()
+  const seen = (o: THREE.Object3D | null): boolean => !o || (o.visible && seen(o.parent))
+  function pick(e: PointerEvent) {
+    const d = down
+    down = null
+    if (!d || d.gizmo || e.button !== 0 || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 4) return
+    const r = canvas.getBoundingClientRect()
+    ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2), camera)
+    const first = (o: THREE.Object3D, ok: (x: THREE.Object3D) => boolean) =>
+      ray.intersectObject(o, true).find(h => (h.object as THREE.Mesh).isMesh && seen(h.object) && ok(h.object))
+    const hit = first(thingsRoot, () => true)
+    // not through a wall, but what is half in the ground is taken
+    const wall = hit && field?.visible ? first(field, o => !isSky(o) && !isGlare(o)) : undefined
+    if (!hit || (wall && wall.distance < hit.distance - 3)) { onselect(null); return }
+    let o: THREE.Object3D | null = hit.object
+    while (o && !o.userData.id) o = o.parent
+    onselect(o?.userData.id ?? null)
+  }
+
+  /** Behind home plate, looking at the outfield. */
+  export function reset() {
+    camera.position.set(0, 42, 48)
+    controls.target.set(0, 0, -42)
+    controls.update()
+  }
+  /** From above, with the outfield at the top. */
+  export function above() {
+    camera.position.set(0, 190, -49.9)
+    controls.target.set(0, 0, -50)
+    controls.update()
+  }
+  function large(id: string): number {
+    const o = holders.get(id)?.outline
+    return o ? o.box.getSize(new THREE.Vector3()).length() : 0
+  }
+  /** Moves the view to one thing. */
+  export function look(id: string) {
+    const it = items.find(i => i.id === id)
+    if (!it) return
+    const at = new THREE.Vector3().fromArray(it.pos)
+    const from = camera.position.clone().sub(controls.target).normalize()
+    // from the field, because the stands hide what is at the edge
+    const field = new THREE.Vector3(-at.x, 0, -42 - at.z)
+    if (field.length() > 25) from.copy(field.normalize()).setY(0.6).normalize()
+    from.multiplyScalar(Math.max(22, large(id) * 2.5))
+    controls.target.copy(at)
+    camera.position.copy(at).add(from)
+    controls.update()
+  }
+  /** Whether a thing is on screen. */
+  export function inView(id: string): boolean {
+    const it = items.find(i => i.id === id)
+    if (!it) return false
+    const p = new THREE.Vector3().fromArray(it.pos).project(camera)
+    return p.z < 1 && Math.abs(p.x) < 0.9 && Math.abs(p.y) < 0.9
+  }
+  /** The place on the ground in the middle of the view. */
+  export function middle(): number[] {
+    const d = camera.getWorldDirection(new THREE.Vector3())
+    const n = d.y < -0.05 ? camera.position.y / -d.y : 40
+    return camera.position.clone().addScaledVector(d, Math.min(n, 150)).toArray()
+  }
+</script>
+
+<div class="view">
+  <canvas bind:this={canvas} aria-label="The park in 3D"
+    onpointerdown={e => (down = { x: e.clientX, y: e.clientY, gizmo: dragging || !!gizmo?.axis })}
+    onpointerup={pick} onkeydown={onkey}></canvas>
+  {#if msg}<span class="msg dim small">{msg}</span>{/if}
+</div>
+
+<style>
+  .view { position: relative; width: 100%; height: 100%; min-width: 0; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; background: #101216; outline: none; }
+  .msg { position: absolute; left: 10px; bottom: 8px; pointer-events: none; }
+</style>

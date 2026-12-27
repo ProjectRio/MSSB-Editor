@@ -1,9 +1,10 @@
 <script lang="ts">
   // The stadiums: a gallery, and one park's page with its scene, textures, how the park
   // plays (the game's stadium tables) and files.
-  import { api, urls, kb, type StadiumDetail, type PropModel } from './api'
+  import { api, urls, kb, type Park, type StadiumDetail, type PropModel } from './api'
   import { app } from './state.svelte'
   import { to, router } from './router.svelte'
+  import ParkEditor from './ParkEditor.svelte'
   import ModelViewer, { type SceneProp } from './ModelViewer.svelte'
   import Thumb from './Thumb.svelte'
   import { stadiumShot } from './thumb3d'
@@ -12,6 +13,7 @@
   let filter = $state('')
   let err = $state('')
   let d = $state<StadiumDetail | null>(null)
+  let park = $state.raw<Park | null>(null)    // what stands in it
   let loading = $state(false)
   let entry = $state<number | null>(null)     // the file shown in the viewer (a variant or a prop)
   let msg = $state('')
@@ -32,11 +34,11 @@
   async function load(id: number, fresh: boolean) {
     const my = ++seq
     err = ''; loading = true
-    if (fresh) { d = null; entry = null; propBank = '' }
+    if (fresh) { d = null; park = null; entry = null; propBank = '' }
     try {
-      const x = await api.stadium(id)
+      const [x, p] = await Promise.all([api.stadium(id), api.park(id).catch(() => null)])
       if (my !== seq) return
-      d = x
+      d = x; park = p
       if (fresh || entry === null) entry = x.files[0]?.entry ?? null
     } catch (e: any) {
       if (my === seq) err = e.message
@@ -47,6 +49,7 @@
   $effect(() => {
     const id = openId
     app.game
+    app.undos   // Undo can change what stands in it
     if (id === null) { seq++; d = null; err = ''; lastId = null; return }
     if (Number.isNaN(id)) { seq++; d = null; err = 'No stadium with that number.'; return }
     const fresh = id !== lastId
@@ -75,6 +78,7 @@
     const twins = d.files.filter(x => (x.sky ? (x.sky.night ? 'night' : 'day') : 'stadium') === kind)
     return twins.length > 1 ? `${kind} ${String.fromCharCode(65 + twins.indexOf(f as any))}` : kind
   }
+  const editable = $derived(!!park?.kinds.length)
   // the curated stadium tables: how the park plays
   const parkTables = $derived(app.tables.filter(t => t.curated && t.about === 'stadium'))
 
@@ -120,6 +124,7 @@
           <div class="dim small">stadium {d.id + 1} of 7 · {d.files.length} file{d.files.length === 1 ? '' : 's'}{d.props.length ? ` · ${d.props.length} prop${d.props.length === 1 ? '' : 's'}` : ''}</div>
         </div>
         <div class="row">
+          {#if shownFile && editable && entry !== null}<a class="btn" href={urls.scene(entry)} title="The whole park as one glTF model">Download model</a>{/if}
           <button onclick={exportAll} disabled={!entry} title="Writes the shown file's models (glTF and OBJ) and its textures as PNG into the extracted folder">Export this file</button>
           <button onclick={exportDolphin} disabled={!entry} title="Writes the shown file's textures with Dolphin's dump names into extracted/dolphin, in a folder named after the game's ID that you can drop into Dolphin's Load/Textures">Dolphin texture pack</button>
           {#if msg}<span class="dim small">{msg}</span>{/if}
@@ -132,7 +137,7 @@
       </div>
 
       <section class="block">
-        <h2>Scene</h2>
+        <h2>The park</h2>
         <div class="pick">
           <div class="group">
             <span class="lbl">File</span>
@@ -141,13 +146,17 @@
           {#if d.props.length}
             <div class="group">
               <span class="lbl">Props</span>
-              <label title={`draw the park's props in the stadium scene: scenery where the pack places it, and the copies the game's placement tables stand around the park` + (unplaced ? `. ${unplaced} object(s) the game only moves from code have no resting place and are left out; pick the pack to see them` : '')}><input type="checkbox" bind:checked={showProps}> in scene</label>
-              <label title="loop each prop's animation in the scene (palm trees, boats, bench plants, signs)"><input type="checkbox" bind:checked={animateProps} disabled={!showProps}> animated</label>
+              {#if !editable}<label title={`draw the park's props in the stadium scene: scenery where the pack places it, and the copies the game's placement tables stand around the park` + (unplaced ? `. ${unplaced} object(s) the game only moves from code have no resting place and are left out; pick the pack to see them` : '')}><input type="checkbox" bind:checked={showProps}> in scene</label>
+              <label title="loop each prop's animation in the scene (palm trees, boats, bench plants, signs)"><input type="checkbox" bind:checked={animateProps} disabled={!showProps}> animated</label>{/if}
               {#each d.props as p}<button class="chip" class:on={entry === p.entry} onclick={() => (entry = p.entry)} title={`${p.triangles.toLocaleString()} triangles · ${p.textures} textures`}>{p.name}</button>{/each}
             </div>
           {/if}
         </div>
-        {#if entry !== null && shown}
+        {#if entry !== null && shownFile && park && editable}
+          {#key d.id}
+            <ParkEditor stadium={d} {entry} night={!!shownFile.sky?.night} {park} onpark={p => (park = p)} />
+          {/key}
+        {:else if entry !== null && shown}
           {#key entry}
             {#if shownFile}
               <ModelViewer {entry} models={shown.models ?? []} whole={true} height="62vh" overlay={urls.collision(entry)} props={sceneProps} {animateProps} />
@@ -161,6 +170,7 @@
             · <a href={to('file', entry)}>Replace a model with your own</a>
           </p>
         {/if}
+        {#if park?.why && shownFile}<p class="dim small">What stands in this park can't be changed here: {park.why}.</p>{/if}
       </section>
 
       {#if entry !== null && shown}

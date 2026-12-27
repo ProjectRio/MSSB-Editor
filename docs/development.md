@@ -215,6 +215,7 @@ Changing files
 Values and tables
   values.rs         tables of numbers in the game's code: read, save, restore
   presets.rs        the character stat table and the line-ups
+  park_parts.rs     what stands in each park: where, how many fit, adding and deleting
   structview.rs     guesses the shape of files nothing decodes (the Data tab)
 
 Decomp folders
