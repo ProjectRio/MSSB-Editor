@@ -52,9 +52,10 @@ export function slotFence(f: Fence): ((angle: number) => number) | null {
   }
 }
 
-/** Where the points of a park go whose fence stands at `from` and is to stand at `to`. */
+/** Where the points of a park go whose fence stands at `from` and is to stand at `to`. Nowhere
+ *  when the park is still the one with another fence, just before its copy or original is read. */
 export function bend(f: Fence, from: FenceMove[], to: FenceMove[]): Bend | null {
-  if (from.every((m, i) => m.out === to[i].out && m.lift === to[i].lift)) return null
+  if (from.length !== to.length || from.every((m, i) => m.out === to[i].out && m.lift === to[i].lift)) return null
   const a = spread(f, from), b = spread(f, to)
   const c = f.corners.map((k, i) => ({ angle: k.angle, far: k.far + a[i].out, top: k.top + a[i].lift, out: b[i].out - a[i].out, lift: b[i].lift - a[i].lift }))
   return (x, y, z) => {

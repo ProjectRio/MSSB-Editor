@@ -208,7 +208,7 @@
             <div class="texgrid">
               {#each e.textures as t}
                 <a class="tex" href={to('file', entry)} title={`#${t.n} ${t.width}×${t.height} ${t.fmt}`}>
-                  <div class="checker"><img loading="lazy" src={urls.tex(entry, t.n)} alt="" style="max-width:128px;max-height:128px"></div>
+                  <div class="checker"><img loading="lazy" src={urls.tex(entry, t.n) + '&v=' + app.version} alt="" style="max-width:128px;max-height:128px"></div>
                   <span class="dim small">{t.width}×{t.height} {t.fmt}</span>
                 </a>
               {/each}
