@@ -3,12 +3,14 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use anyhow::Context;
 use mssb_core::anim_import::{self, Ask};
 use mssb_core::change;
 use mssb_core::gx::to_png;
 use mssb_core::image::{read_png, resize as resize_image};
 use mssb_core::model_import;
 use mssb_core::park_collision;
+use mssb_core::park_copy::{self, Edit};
 use mssb_core::park_size;
 use mssb_core::project::Replaced;
 use mssb_core::resident;
@@ -16,11 +18,12 @@ use mssb_core::store::Store;
 use mssb_core::texedit::replace_texture;
 use mssb_core::text;
 use mssb_core::together::{plan, Change};
+use mssb_core::values::Values;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::{digits_param, entry, open};
-use crate::ctx::Ctx;
+use crate::ctx::{Ctx, StoreWrite};
 use crate::http::{ApiError, ApiResult, Field, Params, Req, Resp};
 use crate::undo::{self, Part, What};
 
@@ -107,6 +110,81 @@ pub(super) fn change_all(
     let made = apply_changes(ctx, st, changes)?;
     undo::done(ctx, st, what, before);
     Ok(made)
+}
+
+/// What Undo has to keep of these tables.
+pub(super) fn parts_of(
+    st: &Store,
+    keys: impl IntoIterator<Item = String>,
+) -> anyhow::Result<Vec<Part>> {
+    let v = Values::open(&st.game, &st.layout)?;
+    let mut parts = Vec::new();
+    for key in keys {
+        // in a decomp folder several of them are in one source file
+        let part = v.source_of(&key)?.map_or(Part::Table(key), Part::File);
+        if !parts.contains(&part) {
+            parts.push(part);
+        }
+    }
+    Ok(parts)
+}
+
+/// New files, and the changed cells of tables.
+pub(super) type Swapped = (BTreeMap<u64, Change>, Vec<Edit>);
+
+/// The game, when it isn't a disc image.
+pub(super) fn can_edit<'a>(
+    ctx: &Ctx,
+    w: &'a mut StoreWrite<'_>,
+) -> Result<&'a mut Store, ApiError> {
+    let st = w.as_mut().ok_or_else(|| no_game(ctx))?;
+    if !st.game.project() && !st.game.writable() {
+        return Err(ApiError::bad(
+            "A disc image can only be looked at. Extract the game to change it.",
+        ));
+    }
+    Ok(st)
+}
+
+/// Runs changes that are one step for Undo. When one fails, those before it are taken back.
+pub(super) fn one_step(
+    ctx: &Ctx,
+    w: &mut StoreWrite<'_>,
+    what: What,
+    f: impl FnOnce(&mut StoreWrite<'_>) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    if let Some(st) = w.as_ref() {
+        undo::join(ctx, st, what);
+    }
+    let done = f(w);
+    let some = w.as_ref().is_some_and(|st| undo::end_join(ctx, st));
+    if done.is_err() && some {
+        undo::take_back(ctx, w).context("What was already changed could not be put back")?;
+    }
+    done
+}
+
+/// Changes files and tables. The files first: they are refused when the game has no room.
+pub(super) fn change_both(
+    ctx: &Ctx,
+    w: &mut StoreWrite<'_>,
+    files: BTreeMap<u64, Change>,
+    values: &[Edit],
+    what: What,
+) -> anyhow::Result<()> {
+    let st = w
+        .as_mut()
+        .ok_or_else(|| anyhow::Error::new(ctx.no_game()))?;
+    if !files.is_empty() {
+        change_all(ctx, st, files, what.clone())?;
+    }
+    if values.is_empty() {
+        return Ok(());
+    }
+    let before = undo::look(st, parts_of(st, values.iter().map(|(key, _)| key.clone()))?);
+    let done = park_copy::write(st, values);
+    undo::done(ctx, st, what, before);
+    done
 }
 
 /// Changes exactly these files, or none when one of them can't be.

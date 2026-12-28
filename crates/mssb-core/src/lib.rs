@@ -26,6 +26,7 @@ pub mod c3;
 pub mod cancel;
 pub mod catalog;
 pub mod change;
+pub mod character_parts;
 pub mod chars;
 pub mod clone;
 pub mod cmacro;

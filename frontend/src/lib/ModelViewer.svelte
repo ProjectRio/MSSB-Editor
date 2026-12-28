@@ -4,7 +4,7 @@
 </script>
 
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import { onMount, untrack } from 'svelte'
   import * as THREE from 'three'
   import type { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
   import { modelLoader } from './layers'
@@ -12,7 +12,8 @@
   import { urls, type BankInfo, type ModelInfo } from './api'
   import { collisionMesh, disposeScene, dress, isSky, ViewCamera, VIEW_HELP, type CollisionJson, type TagLegend } from './scene3d'
 
-  let { entry, models, banks = [], parts = [], variants = [], ownName = 'own colours', bank = $bindable(''), height = '65vh', pose = undefined, whole = false, overlay = undefined, props = [], animateProps = true, variant = $bindable(), section = $bindable(models[0]?.section ?? 0), clip = $bindable(''), playedBank = $bindable('') }: { entry: number; models: (Pick<ModelInfo, 'section' | 'meshes' | 'triangles'> & { title?: string })[]; banks?: BankInfo[]; parts?: string[]; variants?: { slot: number; name: string; entry?: number; model?: number }[]; ownName?: string; bank?: string; height?: string; pose?: number; whole?: boolean; overlay?: string; props?: SceneProp[]; animateProps?: boolean; variant?: number; section?: number; clip?: string; playedBank?: string } = $props()
+  let { entry, models, banks = [], parts = [], variants = [], ownName = 'own colours', bank = $bindable(''), height = '65vh', pose = undefined, whole = false, overlay = undefined, props = [], animateProps = true, variant = $bindable(), section = $bindable(models[0]?.section ?? 0), clip = $bindable(''), playedBank = $bindable(''), clipList = $bindable([]), fill = false }: { entry: number; models: (Pick<ModelInfo, 'section' | 'meshes' | 'triangles'> & { title?: string })[]; banks?: BankInfo[]; parts?: string[]; variants?: { slot: number; name: string; entry?: number; model?: number }[]; ownName?: string; bank?: string; height?: string; pose?: number; whole?: boolean; overlay?: string; props?: SceneProp[]; animateProps?: boolean; variant?: number; section?: number; clip?: string; playedBank?: string; clipList?: { name: string; frames: number; bank: string }[]; fill?: boolean } = $props()
+  // fill: as large as what it is in, on a page that picks the model, the colour and the animation itself
   // banks that animate the shown model: a prop pack's banks each belong to one of its models
   const shownBanks = $derived(banks.filter(b => b.model === undefined || b.model === null || b.model === section))
   let showLines = $state(false)   // the collision overlay hides the stadium; ask for it
@@ -54,6 +55,9 @@
   // a page that changes the clip has to know its bank, which a sequence can take from another
   // while a changed file loads, the clip is still the one before
   $effect(() => { if (!clip) playedBank = ''; else if (clipBank.has(clip)) playedBank = clipBank.get(clip)! })
+  $effect(() => { clipList = clips.map(c => ({ name: c.name, frames: Math.round(c.duration * FPS), bank: clipBank.get(c.name) ?? '' })) })
+  // the page picked another
+  $effect(() => { const c = clip; untrack(() => { if (fill && c && action && !seqOn && action.getClip().name !== c && clips.some(x => x.name === c)) pickClip(c) }) })
   // the loaded clips grouped by bank, the picked bank first
   const clipGroups = $derived.by(() => {
     const out = new Map<string, THREE.AnimationClip[]>()
@@ -284,19 +288,20 @@
   $effect(() => { if (action) action.paused = !playing })
 </script>
 
+<div class="viewer" class:fill>
 <div class="tools">
   {#if models.length > 1 && !whole}
     <select bind:value={section}>
       {#each models as m}<option value={m.section}>{m.title ?? m.meshes.join(', ')} ({m.triangles.toLocaleString()} tris)</option>{/each}
     </select>
   {/if}
-  {#if banks.length}
+  {#if banks.length && !fill}
     <select bind:value={bank} title="Animation bank">
       <option value="">no animation</option>
       {#each shownBanks as b}<option value={b.key}>{b.label}{b.sequences ? ` · ${b.sequences} animations` : ''}</option>{/each}
     </select>
   {/if}
-  {#if variants.length}
+  {#if variants.length && !fill}
     <select bind:value={variant} title="Colour variant">
       <option value={undefined}>{ownName}</option>
       {#each variants as v}<option value={v.slot}>{v.name}</option>{/each}
@@ -369,11 +374,12 @@
     </div>
   {/if}
 {/if}
-<div class="view" style="height:{height}">
+<div class="view" style:height={fill ? undefined : height} title={fill ? VIEW_HELP : undefined}>
   <canvas bind:this={canvas}></canvas>
   {#if zoom > 1.01}<button class="chip zoom" onclick={() => view.zoom(1)} title="Shift + scroll zooms">Zoom {zoom.toFixed(1)}× · back to 1×</button>{/if}
 </div>
-<p class="dim small help">{VIEW_HELP}</p>
+{#if !fill}<p class="dim small help">{VIEW_HELP}</p>{/if}
+</div>
 
 <style>
   .tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }  /* not .bar: app.css uses that for progress bars */
@@ -389,6 +395,11 @@
   .legend { display: inline-flex; gap: 10px; flex-wrap: wrap; font-size: 11px; color: var(--dim); }
   .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
   .view { position: relative; min-height: 320px; }
+  .fill { height: 100%; display: flex; flex-direction: column; }
+  .fill .tools { margin: 0; padding: 6px 8px; font-size: 12px; border-bottom: 1px solid var(--line); }
+  .fill .tools :is(button, select, .btn) { padding: 3px 7px; font-size: 12px; }
+  .fill .view { flex: 1; min-height: 120px; }
+  .fill canvas { border: none; border-radius: 0; }
   .zoom { position: absolute; right: 10px; bottom: 8px; }
   .help { margin: 6px 0 0; }
   canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; outline: none; border: 1px solid var(--line); border-radius: 6px; background: #101216; }

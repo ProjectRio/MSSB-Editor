@@ -86,6 +86,20 @@ export interface RosterDetail extends Omit<RosterEntry, 'variants'> {
 
 // Whether something can be done, why not, and what it would take (park_parts.rs, Can).
 export interface Can { ok: boolean; why: string | null; needs: 'mod' | 'folder' | null }
+// What a character's page edits besides files (character_parts.rs).
+export interface CharacterField { id: string; item: string; head: string; label: string; unit: string; min: number; max: number; step: number; all: boolean; can: Can }   // all: every colour has the same one
+export interface Words { now: string; original: string }
+export interface CharacterColour { values: Record<string, number>; original: Record<string, number>; name: Words; long_name: Words }
+export interface CharacterParts {
+  stamp: string; fields: CharacterField[]; slots: Record<string, CharacterColour>
+  profile: { title: Words; text: Words } | null; words: Can
+  stats: number | null         // the file that has them
+  original_stats: Record<string, Record<string, number>>; changed: boolean
+}
+export interface CharacterDrafts {
+  slots: Record<string, { values: Record<string, number>; name?: string; long_name?: string }>
+  stats: StatChange[]; profile: { title?: string; text?: string } | null
+}
 // One thing that stands in a park, in the viewer's space.
 export interface ParkPart { row: number | null; pos: number[]; rot: number; scale: number[]; fields: Record<string, number>; area: number[][] }
 export interface ParkField { id: string; label: string; options: [number, string][]; layout: string | null }
@@ -297,6 +311,9 @@ export const api = {
   restoreEntry: (id: number) => j<{ ok: boolean }>(`/api/entry/${id}/restore`, { method: 'POST' }),
   roster: () => j<{ characters: RosterEntry[] }>('/api/roster'),
   character: (id: number) => j<RosterDetail>('/api/roster/' + id),
+  characterParts: (id: number) => j<CharacterParts>(`/api/roster/${id}/parts`),
+  saveCharacter: (id: number, stamp: string, drafts: CharacterDrafts) => j<CharacterParts>(`/api/roster/${id}/parts`, send({ stamp, ...drafts })),
+  restoreWholeCharacter: (id: number) => j<CharacterParts>(`/api/roster/${id}/restore`, { method: 'POST' }),
   exportCharacter: (id: number, what: string) => j<{ written: string[]; dest: string }>(`/api/roster/${id}/export?what=${what}`),
   update: (check = false, force = false) => j<UpdateInfo>(`/api/update?${check ? 'check=1' : ''}${force ? '&force=1' : ''}`),
   updateSettings: (checkUpdates: boolean) => j<{ check_updates: boolean; repo: string }>(`/api/update/settings?check_updates=${checkUpdates ? 1 : 0}`, { method: 'POST' }),

@@ -79,7 +79,8 @@
           >
             <span class="line">
               <span class="nm">{it.name}</span>
-              {#if it.mark}<span class="mark">{it.mark}</span>{/if}
+              {#if it.mark}<span class="mark">{it.mark}</span>{:else if it.tag}<span class="mark">{it.tag}</span>{/if}
+              {#if it.changed}<span class="dot" title="changed"></span>{/if}
             </span>
             {#if it.note}<span class="note">{it.note}</span>{/if}
           </button>

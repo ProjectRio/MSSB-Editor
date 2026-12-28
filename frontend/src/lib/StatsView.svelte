@@ -1,18 +1,17 @@
 <script lang="ts">
   // Character stats, chemistry and line-ups. Whole tables are text; only the row being edited becomes inputs.
-  // With `only`, one character as labelled groups.
   import { api, type RosterData, type StatRow } from './api'
   import { app } from './state.svelte'
   import { register } from './unsaved.svelte'
+  import { BARS, CHOICES, CLASSES, COLS, apiField, chem, mostOf } from './stats'
   import { onMount } from 'svelte'
 
-  let { entry, only }: { entry: number; only?: number } = $props()
+  let { entry }: { entry: number } = $props()
 
   let d = $state<RosterData | null>(null)
   let view = $state<'stats' | 'chem' | 'lineups'>('stats')
   let sel = $state<number | null>(null)
   let editRow = $state<number | null>(null)   // the one character whose cells are inputs
-  let chemOpen = $state(false)                 // one-character view: the chemistry inputs
   let drafts = $state<Record<string, string>>({})   // "row|field" -> text typed
   let err = $state('')
   let busy = $state(false)
@@ -26,49 +25,11 @@
   }
   $effect(() => {
     void entry
-    d = null; sel = null; editRow = null; chemOpen = false; drafts = {}; err = ''
+    d = null; sel = null; editRow = null; drafts = {}; err = ''
     load()
   })
   let undos = app.undos
   $effect(() => { if (app.undos !== undos) { undos = app.undos; load() } })
-
-  // [field on the row, short heading, plain label]. class_name shows the class name and is saved as character_class.
-  const COLS: [string, string, string][] = [
-    ['class_name', 'class', 'Class'], ['captain', 'capt.', 'Team captain'],
-    ['batting_bar', 'bat', 'Batting bar (menus, 0 to 10)'], ['pitching_bar', 'pitch', 'Pitching bar (menus, 0 to 10)'],
-    ['running_bar', 'run', 'Running bar (menus, 0 to 10)'], ['fielding_bar', 'field', 'Fielding bar (menus, 0 to 10)'],
-    ['slap_contact', 'slap ct', 'Slap hit contact size'], ['charge_contact', 'chg ct', 'Charge hit contact size'],
-    ['slap_power', 'slap pw', 'Slap hit power'], ['charge_power', 'chg pw', 'Charge hit power'], ['bunting_contact', 'bunt', 'Bunting contact size'],
-    ['trajectory_push_pull', 'push', 'Hit direction'], ['trajectory_high_low', 'high', 'Hit height'],
-    ['speed', 'speed', 'Running speed'], ['throwing_arm', 'arm', 'Throwing arm strength'], ['weight', 'wt', 'Weight'],
-    ['curve_ball_speed', 'curve spd', 'Curve ball speed'], ['fast_ball_speed', 'fast spd', 'Fast ball speed'],
-    ['cursed_ball', 'cursed', 'Cursed ball'], ['curve', 'curve', 'Curve'], ['curve_control', 'ctrl', 'Curve control'],
-    ['batting_stance', 'bats', 'Bats'], ['fielding_arm', 'throws', 'Throws'],
-    ['captain_star_hit_pitch', 'capt★', 'Captain star hit or pitch'], ['star_swing', '★swing', 'Star swing'], ['star_pitch', '★pitch', 'Star pitch'],
-  ]
-  const CLASSES = ['balance', 'power', 'speed', 'technique']
-  // Stats that are a choice, saved as its place in the list. The decomp's enums have the same order,
-  // except for the star pitches: their names are from what the pitching code does with 1, 2 and 3.
-  const CHOICES: Record<string, string[]> = {
-    captain: ['No', 'Yes'], batting_stance: ['Right', 'Left'], fielding_arm: ['Right', 'Left'],
-    trajectory_push_pull: ['Neutral', 'Pull', 'Push'], trajectory_high_low: ['Level', 'High', 'Low'],
-    captain_star_hit_pitch: ['None', 'Mario', 'Luigi', 'Wario', 'Waluigi', 'Donkey Kong', 'Diddy Kong', 'Bowser', 'Bowser Jr.', 'Yoshi', 'Birdo', 'Peach', 'Daisy'],
-    star_swing: ['None', 'Pop fly', 'Grounder', 'Line drive'], star_pitch: ['None', 'Breaking ball', 'Fastball', 'Change-up'],
-  }
-  const BARS = new Set(['batting_bar', 'pitching_bar', 'running_bar', 'fielding_bar'])
-  const apiField = (k: string) => k === 'class_name' ? 'character_class' : k
-  const PLAIN: Record<string, string> = Object.fromEntries(COLS.map(([k, , p]) => [apiField(k), p]))
-  // the one-character groups
-  const GROUPS: [string, string[]][] = [
-    ['General', ['character_class', 'captain', 'weight', 'batting_stance', 'fielding_arm', 'captain_star_hit_pitch', 'star_swing', 'star_pitch']],
-    ['Batting', ['slap_contact', 'charge_contact', 'slap_power', 'charge_power', 'bunting_contact', 'trajectory_push_pull', 'trajectory_high_low']],
-    ['Pitching', ['curve_ball_speed', 'fast_ball_speed', 'cursed_ball', 'curve', 'curve_control']],
-    ['Running and fielding', ['speed', 'throwing_arm']],
-    ['Menu bars', ['batting_bar', 'pitching_bar', 'running_bar', 'fielding_bar']],
-  ]
-  const chem = (v: number) => v >= 90 ? 'good' : v <= 20 ? 'bad' : ''   // 90 and up: good chemistry; 20 and down: bad
-
-  const one = $derived(d && only !== undefined ? d.stats.find(s => s.char_id === only) ?? null : null)
 
   // The number a field holds now, before any unsaved change.
   function now(p: StatRow, f: string): number {
@@ -88,9 +49,7 @@
     if (s.trim() === '') return null
     const n = Number(s)
     if (!Number.isInteger(n)) return null
-    if (f === 'character_class') return n >= 0 && n <= 3 ? n : null
-    const max = BARS.has(f) ? 10 : f === 'fielding_flags' ? 65535 : 255
-    return n >= 0 && n <= max ? n : null
+    return n >= 0 && n <= mostOf(f) ? n : null
   }
   function setDraft(row: number, f: string, s: string) { drafts[dk(row, f)] = s }
   // The choices of a stat as <option>s. A value outside the choices stays a number option, so nothing is lost.
@@ -151,7 +110,7 @@
   function cancel() { drafts = {}; err = '' }
   onMount(() => register({ count: () => edits.length, save, discard: () => { drafts = {} } }))
 
-  const teammates = $derived(one && d ? d.names.map((name, i) => ({ name, v: now(one, 'chemistry.' + i) })) : [])
+
 </script>
 
 {#snippet abilityBoxes(p: StatRow, names: string[])}
@@ -167,74 +126,9 @@
   </div>
 {/snippet}
 
-{#snippet fieldInput(p: StatRow, f: string)}
-  {#if !app.canEditFile(entry)}
-    <span>{f === 'character_class' ? p.class_name : CHOICES[f] ? choiceName(p, f) : now(p, f)}</span>
-  {:else if f === 'character_class'}
-    <select class:edited={mark(p, f) === 'edited'} value={shown(p, f)} aria-label={PLAIN[f]}
-      onchange={(e) => setDraft(p.char_id, f, e.currentTarget.value)}>
-      {#each CLASSES as c, i}<option value={String(i)}>{c}</option>{/each}
-    </select>
-  {:else if CHOICES[f]}
-    <select class:edited={mark(p, f) === 'edited'} value={shown(p, f)} aria-label={PLAIN[f]}
-      onchange={(e) => setDraft(p.char_id, f, e.currentTarget.value)}>
-      {#each choiceOptions(p, f) as [v, label]}<option value={v}>{label}</option>{/each}
-    </select>
-  {:else}
-    <input type="number" class="num" class:edited={mark(p, f) === 'edited'} class:invalid={mark(p, f) === 'bad'}
-      min="0" max={BARS.has(f) ? 10 : 255} value={shown(p, f)} aria-label={PLAIN[f] ?? f}
-      oninput={(e) => setDraft(p.char_id, f, e.currentTarget.value)} />
-  {/if}
-{/snippet}
-
 <div class="stats-view">
 {#if !d}
   {#if err}<p class="warn small">{err}</p>{:else}<div class="dim">Loading…</div>{/if}
-{:else if only !== undefined}
-  {#if one}
-    <div class="one">
-      {#each GROUPS as [title, fields]}
-        <section class="group">
-          <h3>{title}</h3>
-          {#each fields as f}
-            <div class="fld">
-              <span class="lab">{PLAIN[f]}</span>
-              {@render fieldInput(one, f)}
-            </div>
-          {/each}
-        </section>
-      {/each}
-
-      <section class="group">
-        <h3>Abilities</h3>
-        {@render abilityBoxes(one, d.abilities)}
-      </section>
-
-      <section class="group">
-        <h3>Chemistry</h3>
-        <p class="small">
-          <span class="good">Good with:</span> {teammates.filter(t => t.v >= 90).map(t => t.name).join(', ') || 'nobody'}<br />
-          <span class="bad">Bad with:</span> {teammates.filter(t => t.v <= 20).map(t => t.name).join(', ') || 'nobody'}
-        </p>
-        {#if app.canEditFile(entry)}
-          <button onclick={() => (chemOpen = !chemOpen)}>{chemOpen ? 'Close chemistry' : 'Edit chemistry'}</button>
-        {/if}
-        {#if chemOpen && app.canEditFile(entry)}
-          <div class="chemgrid">
-            {#each teammates as t, i}
-              <label class="fld">
-                <span class="lab">{t.name}</span>
-                <input type="number" class="num" class:edited={mark(one, 'chemistry.' + i) === 'edited'} class:invalid={mark(one, 'chemistry.' + i) === 'bad'}
-                  min="0" max="255" value={shown(one, 'chemistry.' + i)} oninput={(e) => setDraft(one.char_id, 'chemistry.' + i, e.currentTarget.value)} />
-              </label>
-            {/each}
-          </div>
-        {/if}
-      </section>
-    </div>
-  {:else}
-    <div class="dim">No character in this slot.</div>
-  {/if}
 {:else}
   <div class="row" style="margin-bottom:8px">
     <button class:on={view === 'stats'} onclick={() => (view = 'stats')}>Stats ({d.stats.length})</button>
@@ -383,14 +277,8 @@
   select { font-size: 12px; padding: 1px 3px; }
   .edited { background: var(--sel) !important; border-color: var(--acc) !important; }
   .invalid { border-color: var(--warn) !important; background: #3a2226 !important; }
-  .one { display: grid; gap: 14px; max-width: 520px; }
-  .group h3 { margin-top: 4px; }
-  .fld { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 2px 0; border-bottom: 1px solid var(--line); }
-  .lab { color: var(--dim); }
   .abilities { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 4px 12px; }
   .ab { display: flex; align-items: center; gap: 6px; }
-  .chemgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 2px 12px; margin-top: 8px; }
-  .good { color: #7ccf7c; }
   .savebar { position: sticky; bottom: 0; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 12px; padding: 10px 12px; background: var(--panel2); border: 1px solid var(--line); border-radius: var(--radius); }
   .warn { color: var(--warn); }
   .small { font-size: 12px; }

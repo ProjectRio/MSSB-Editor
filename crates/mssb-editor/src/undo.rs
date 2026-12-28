@@ -172,10 +172,12 @@ impl History {
         }
     }
 
-    fn end_join(&mut self) {
-        if let Some(s) = self.joining.take().filter(|s| !s.edits.is_empty()) {
-            self.push(s);
-        }
+    /// Whether there was anything in it.
+    fn end_join(&mut self) -> bool {
+        let step = self.joining.take().filter(|s| !s.edits.is_empty());
+        let some = step.is_some();
+        step.into_iter().for_each(|s| self.push(s));
+        some
     }
 
     fn json(&self) -> Value {
@@ -212,8 +214,17 @@ pub fn join(ctx: &Ctx, st: &Store, what: What) {
     });
 }
 
-pub fn end_join(ctx: &Ctx, st: &Store) {
-    ctx.history().of(game_of(st)).end_join();
+/// Whether any edit came since.
+pub fn end_join(ctx: &Ctx, st: &Store) -> bool {
+    ctx.history().of(game_of(st)).end_join()
+}
+
+/// Undoes the last step, which failed halfway, and doesn't offer to do it again.
+pub fn take_back(ctx: &Ctx, w: &mut StoreWrite<'_>) -> Result<()> {
+    go(ctx, w, Way::Undo)?;
+    let game = game_of(opened(ctx, w)?);
+    ctx.history().of(game).redo.clear();
+    Ok(())
 }
 
 /// How each part is now.
