@@ -34,17 +34,23 @@ fn the_source_says_what_the_disc_holds() {
             let park = park_parts::park(&st.game, &st.layout, sid).unwrap();
             assert_eq!(park.why, None, "{release}: park {sid}");
             assert_eq!(park.points.len(), 5, "{release}: park {sid}");
-            // how it behaves: the ball first, and in the European version for 50 and 60 Hz
+            // how it behaves: the ball first, and in the European version for 50 and 60 Hz.
+            // How it looks is beside that, and can be 0: a black light, no fog
+            const LOOK: [&str; 3] = ["Fog, sky and sun", "Light", "Footprints"];
+            let (look, plays): (Vec<_>, Vec<_>) =
+                park.rules.iter().partition(|r| LOOK.contains(&r.item));
+            assert!(!look.is_empty(), "{release}: park {sid} has no look");
             assert_eq!(
-                park.rules.len(),
+                plays.len(),
                 [1, 3, 1, 2, 1, 2, 2][sid],
                 "{release}: park {sid}"
             );
-            for r in park.rules {
+            for r in &park.rules {
                 assert!(r.edit.ok && !r.changed, "{release}: {} {:?}", r.id, r.edit);
-                for x in r.rules {
-                    let n = x.number;
-                    let fits = (n.min..=n.max).contains(&x.value) && x.value > 0.0;
+                for x in &r.rules {
+                    let n = &x.number;
+                    let fits = (n.min..=n.max).contains(&x.value)
+                        && (x.value > 0.0 || LOOK.contains(&r.item));
                     assert!(fits, "{release}: {} {} is {}", r.id, n.id, x.value);
                 }
             }
