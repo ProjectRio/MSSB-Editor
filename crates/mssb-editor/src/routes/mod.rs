@@ -267,6 +267,9 @@ const ROUTES: &[(&str, &str, Handler)] = &[
     ("GET", "/api/roster", roster::get_roster),
     ("GET", "/api/roster/{cid}/export", roster::get_export),
     ("GET", "/api/roster/{cid}", roster::get_character),
+    ("GET", "/api/roster/{cid}/parts", roster::get_parts),
+    ("POST", "/api/roster/{cid}/parts", roster::post_parts),
+    ("POST", "/api/roster/{cid}/restore", roster::post_restore),
     ("GET", "/api/sounds", sounds::get_sounds),
     ("GET", "/api/entry/{id}/sounds/changed", sounds::get_changed),
     (

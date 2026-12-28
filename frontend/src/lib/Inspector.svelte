@@ -5,10 +5,11 @@
 
   type NumRow = Extract<Row, { kind: 'number' }>
 
-  let { title, help, rows, children }: {
+  let { title, help, rows, lead, children }: {
     title: string
     help?: string
     rows: Row[]
+    lead?: Snippet       // above the rows
     children?: Snippet
   } = $props()
 
@@ -71,6 +72,7 @@
     {#if help}<p class="help dim small">{help}</p>{/if}
   </div>
 
+  {#if lead}{@render lead()}{/if}
   <div class="rows">
   {#each rows as r (`${title}\n${r.id}`)}
     {#if r.kind === 'head'}

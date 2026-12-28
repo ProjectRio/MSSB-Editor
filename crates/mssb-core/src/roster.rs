@@ -180,6 +180,11 @@ pub struct Character {
     pub slots: Vec<CharacterSlot>,
 }
 
+/// The name of a character, whatever its colour. Empty for a number that has none.
+pub fn name(cid: usize) -> &'static str {
+    character_ids().get(cid).map_or("", |c| c.name)
+}
+
 /// The 32 characters in the game's own order (Python `character_ids`).
 pub fn character_ids() -> Vec<Character> {
     chars::ID_BASE_SLOT

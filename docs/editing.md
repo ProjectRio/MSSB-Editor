@@ -136,7 +136,8 @@ It also suggests fewer triangles, or fewer or smaller textures.
 **Replace with a copy of…** on a character's page, and `clone-character SOURCE TARGET`, make
 one roster slot look and move like another character. The name, stats, voice and menu
 pictures stay. A character with more colours has a slot for each, and the dialog asks which
-one to replace. **Restore** with the slot's name puts the original back.
+one to replace. **Restore** on the character's page puts the original back, with all else that
+was changed about the character.
 
 The method follows DrSeil's verified recipe
 ([mssb-dtk, feat/character-cloning-texture-decoupling](https://github.com/DrSeil/mssb-dtk/tree/feat/character-cloning-texture-decoupling)).

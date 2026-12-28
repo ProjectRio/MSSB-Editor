@@ -13,7 +13,7 @@ export function fileName(f: StadiumFile, all: StadiumFile[]): string {
 }
 
 export interface Action { id: string; label: string; can: Can; run: () => void; danger?: boolean; title?: string }
-export interface ListItem { id: string; name: string; note?: string; mark?: 'new' | 'edited' }
+export interface ListItem { id: string; name: string; note?: string; tag?: string; mark?: 'new' | 'edited'; changed?: boolean }   // tag: at the end of the line; changed: not as on the disc
 export interface ListGroup { closed?: boolean /* until it is opened, or something in it is selected */; id: string; name: string; items: ListItem[]; count?: string; shown?: boolean; changed?: boolean }   // count e.g. "6 of 10"; shown: undefined = no eye button
 export type Row =
   | { kind: 'number'; id: string; label: string; value: number; unit?: string; step?: number; min?: number; max?: number; can: Can; set: (v: number) => void }

@@ -6,19 +6,18 @@ use std::collections::{BTreeMap, BTreeSet};
 use anyhow::Context;
 use mssb_core::change::{replacing, restoring};
 use mssb_core::fence;
-use mssb_core::park_copy::{self, Edit};
+use mssb_core::park_copy;
 use mssb_core::park_parts::{self, Drafts};
 use mssb_core::stadiums;
 use mssb_core::store::Store;
-use mssb_core::together::Change;
 use mssb_core::values::Values;
 use serde::Deserialize;
 
-use super::edit::{change_all, no_game};
+use super::edit::{can_edit, change_all, change_both, no_game, one_step, parts_of, Swapped};
 use super::{digits_param, open};
 use crate::ctx::Ctx;
 use crate::http::{ApiError, ApiResult, Params, Req, Resp};
-use crate::undo::{self, Part, Way, What};
+use crate::undo::{self, What};
 
 pub fn get_stadiums(ctx: &Ctx, _req: &Req, _p: &Params) -> ApiResult {
     let r = ctx.read();
@@ -56,20 +55,6 @@ fn show(st: &Store, sid: usize) -> ApiResult {
 pub fn get_parts(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
     let r = ctx.read();
     show(open(ctx, &r)?, park(p)?)
-}
-
-/// What Undo has to keep of these tables.
-fn parts_of(st: &Store, keys: impl IntoIterator<Item = String>) -> anyhow::Result<Vec<Part>> {
-    let v = Values::open(&st.game, &st.layout)?;
-    let mut parts = Vec::new();
-    for key in keys {
-        // in a decomp folder several of them are in one source file
-        let part = v.source_of(&key)?.map_or(Part::Table(key), Part::File);
-        if !parts.contains(&part) {
-            parts.push(part);
-        }
-    }
-    Ok(parts)
 }
 
 /// Runs a change of what stands in a park, which is one step for Undo.
@@ -233,8 +218,6 @@ pub fn post_restore_copy(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
     })
 }
 
-type Swapped = (BTreeMap<u64, Change>, Vec<Edit>);
-
 fn swap(
     ctx: &Ctx,
     sid: usize,
@@ -242,31 +225,10 @@ fn swap(
     to: impl FnOnce(&Store) -> anyhow::Result<Swapped>,
 ) -> ApiResult {
     let mut w = ctx.write();
-    let st = w.as_mut().ok_or_else(|| no_game(ctx))?;
-    if !st.game.project() && !st.game.writable() {
-        return Err(ApiError::bad(
-            "A disc image can only be looked at. Extract the game to change it.",
-        ));
-    }
-    let (files, values) = to(st)?;
+    let (files, values) = to(can_edit(ctx, &mut w)?)?;
     let what = What::new(what, stadiums::NAMES[sid]);
-    let parts = parts_of(st, values.iter().map(|(key, _)| key.clone()))?;
-    // the file first: it is refused when the game has no room for it
-    undo::join(ctx, st, what.clone());
-    let mut done = change_all(ctx, st, files, what.clone()).map(|_| ());
-    let filed = done.is_ok();
-    if filed {
-        let before = undo::look(st, parts);
-        done = park_copy::write(st, &values);
-        undo::done(ctx, st, what, before);
-    }
-    undo::end_join(ctx, st);
-    if let Err(e) = done {
-        if filed {
-            // half a copy is of no use
-            undo::go(ctx, &mut w, Way::Undo).context("The park could not be put back")?;
-        }
-        return Err(e.into());
-    }
+    one_step(ctx, &mut w, what.clone(), |w| {
+        change_both(ctx, w, files, &values, what)
+    })?;
     Resp::json(&serde_json::json!({ "ok": true }))
 }
