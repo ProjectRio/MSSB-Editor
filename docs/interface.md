@@ -1,22 +1,27 @@
 # The interface
 
-This page describes each page of the editor and what it offers. You browse by what a
+This page describes each page of the editor and what it offers. The rules they follow are in
+[How the pages are designed](design.md). You browse by what a
 thing is, and never need to know which file it is in:
 
-- **Home**: a tile for each kind of thing, and a shortcut to every character
-  and stadium.
 - **Characters**, **Stadiums**, **Objects** (balls, items and other models),
   **Pictures** (every texture, filtered by owner, with multi-select download),
   **Music**, **Sounds**, **Text** (searchable), **Movies** and **Game values**:
   a gallery or list of each kind. A character's page has its model,
   animations, colours, voices, stats and files together. A stadium's has the
   park, its props and how the ball bounces there.
-- **All files**: every indexed file, as a folder tree under the decomp's names,
+- **Add…** on Characters, Stadiums, Objects, Pictures, Music and Sounds: puts something
+  beside the game's own, as a copy of one of the game's files or from a file of yours. It
+  needs a [code mod](added-assets.md), and starts one if the open game isn't. The new
+  thing's page says whether the game uses it yet, and what to change so that it does. On
+  Characters and Stadiums it also puts a copy in another one's place, without code
+  (characters only outside a code mod).
+- **All files**, where the editor opens: every indexed file, as a folder tree under the decomp's names,
   or as a list. The technical view adds ids, offsets, sizes and sorting. The
   archive map is described below. Add a file... (where the game takes added
   files) puts a file of your own in the game, for your C code to load.
 - **A file's page**: what the file holds (model, pictures, sound, text or
-  numbers), Download raw file, Replace, Make a copy, Restore original, and
+  numbers), Download raw file, Replace, Duplicate, Restore, and
   *Used by*: the tables that load the file and the functions that load them,
   linked to mssb-dtk. Offsets, sections, the hex view and the Data view are
   under Details.
@@ -30,8 +35,9 @@ thing is, and never need to know which file it is in:
   after the edit is left as it is.
 - **Game and settings**: three parts. **Game** shows what is open and its next
   step, and opens a disc image, an extracted folder or a copy of mssb-dtk.
-  **Emulator** sets what Play starts (Dolphin or Rio). **Updates** checks for a
-  new version.
+  **Emulator** sets what Play starts (Dolphin or Rio), and whether all of it shows or
+  only the game's window. **Updates** checks for a new version. A game that can only be
+  looked at has a link to this page above its name in the side column.
 
 The archive map in **All files** is a strip of ZZZZ.dat with every file drawn
 to scale and coloured by kind, gaps dark. Hovering names a block, clicking
@@ -45,9 +51,11 @@ What is still to do is kept in [TODO.md](../TODO.md).
 
 The tabs appear only for what the file holds:
 
-- **3D model**: a textured 3D view. Drag to orbit, and use the mouse to zoom and pan. W, A, S
-  and D fly the camera and its pivot together, so it can go inside the stands. The arrow keys
-  turn on the spot, for when the pivot is behind you. It can also draw the wireframe.
+- **3D model**: a textured 3D view. Drag to turn it. Scroll to move towards what is under the
+  pointer, also through a wall and into the stands, and back out. Hold the wheel or the right
+  button and drag to shift the view, and hold Shift and scroll to zoom. The keys work too: W, A,
+  S and D fly, Q and E go down and up, and the arrow keys turn on the spot. It can also draw the
+  wireframe.
 - **Textures**: every decoded picture. Click one for its full size.
 - **Audio**: a player for each sound.
 - Others, such as **Text**, **Songs**, **Stats** and **Movie**, when the file has them.
@@ -185,6 +193,20 @@ props' banks use animType 0x2B (scale + rotation + translation, see
 
 A game whose tables the editor doesn't know, such as the demos, has the plain 3D view. It
 finds what stands in the park by its bytes (`crates/mssb-core/src/placement.rs`).
+
+### The fielders
+
+*Fielders* in the list has the nine of them, drawn in the park as green figures. Drag one, or
+type its place. *Fielders* above the park picks when they stand there:
+
+- **Normal**
+- **Runner on base**, before the pitch and during it, for the four infielders
+- **Bunt**, for the first and third basemen
+
+The game has one set of places for all stadiums, so a change here is a change everywhere. The
+pitcher can't be moved, because the mound is a number in the code. The game keeps a usual place
+in two tables, and a save writes both (`crates/mssb-core/src/park_parts/fielders.rs`). Places
+of their own for one stadium would take a code mod.
 
 ### The fence
 

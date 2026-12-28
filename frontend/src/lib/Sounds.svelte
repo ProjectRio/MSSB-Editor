@@ -5,6 +5,7 @@
   import { api, type EntryDetail, type SoundGroup } from './api'
   import { app } from './state.svelte'
   import { router, to } from './router.svelte'
+  import AddButton from './AddButton.svelte'
   import SoundList from './SoundList.svelte'
 
   let groups = $state<SoundGroup[]>([])
@@ -44,7 +45,7 @@
 </script>
 
 <div class="page">
-  <h1>Sounds</h1>
+  <div class="pagehead"><h1>Sounds</h1><AddButton kind="sounds" /></div>
   <div class="split">
     <aside>
       <input placeholder="find a group…" bind:value={q} style="width:100%;margin-bottom:8px">
@@ -79,7 +80,7 @@
 
 <style>
   .page { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-  h1 { flex: none; }
+  .pagehead { flex: none; }
   .split { flex: 1; display: flex; min-height: 0; border-top: 1px solid var(--line); margin-top: 8px; }
   aside { width: 240px; flex: none; overflow: auto; border-right: 1px solid var(--line); padding: 10px; background: var(--panel); }
   aside ul { list-style: none; margin: 0 0 10px; padding: 0; }

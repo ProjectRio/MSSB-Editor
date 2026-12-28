@@ -151,7 +151,7 @@ impl Store {
             let instead = if path.ends_with(".adp") {
                 "C code can play it from there"
             } else {
-                "Open that file and use Make a copy instead"
+                "Open that file and use Duplicate instead"
             };
             bail!("this is the game's own {path}, which a mod shouldn't hold. {instead}");
         }

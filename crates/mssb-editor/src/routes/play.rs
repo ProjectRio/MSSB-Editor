@@ -1,13 +1,12 @@
 //! Build and Play (Python routes/play.py).
 
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::SystemTime;
 
 use mssb_core::game::{current_game, Game, Layout};
 use mssb_core::playtest::{
-    build_project, edited_folder, emulator_state, play, play_target, set_emulator, LOG_LINES,
+    build_project, edited_folder, emulator_state, needs_build, play, set_emulator,
+    set_whole_emulator, LOG_LINES,
 };
 use mssb_core::{decomp, foldiso};
 use serde_json::{json, Map, Value};
@@ -27,6 +26,10 @@ pub fn get_emulator(_ctx: &Ctx, _req: &Req, _p: &Params) -> ApiResult {
 static MADE: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 pub fn post_emulator(_ctx: &Ctx, req: &Req, _p: &Params) -> ApiResult {
+    if let Some(on) = req.q("whole") {
+        let st = set_whole_emulator(on == "1").map_err(|e| ApiError::bad(format!("{e:#}")))?;
+        return Resp::json(&st);
+    }
     let path = match req.q("path") {
         Some(p) if !p.is_empty() => p.to_string(),
         _ => req.body_text(),
@@ -39,7 +42,6 @@ pub fn post_emulator(_ctx: &Ctx, req: &Req, _p: &Params) -> ApiResult {
 /// Plays the open game, or with `?made=1` the last ISO made of it.
 pub fn post_play(ctx: &Ctx, req: &Req, _p: &Params) -> ApiResult {
     let mut game = current_game();
-    let mut stale = false;
     let mut without_edits = false;
     if req.q("made") == Some("1") {
         let made = MADE.lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -53,17 +55,11 @@ pub fn post_play(ctx: &Ctx, req: &Req, _p: &Params) -> ApiResult {
             None => without_edits = true,
         }
     }
-    if game.project() {
-        // a decomp folder plays the ISO it built: none means build first
-        let iso = play_target(&game).map_err(|_| ApiError::bad("Build the game first."))?;
-        stale = iso_is_stale(ctx, &iso);
-    }
     let started = play(&game).map_err(|e| ApiError::bad(format!("{e:#}")))?;
     Resp::json(&json!({
         "pid": started.pid,
         "emulator": started.emulator.display().to_string(),
         "target": started.target.display().to_string(),
-        "stale": stale,
         "without_edits": without_edits,
     }))
 }
@@ -73,52 +69,9 @@ fn changed(ctx: &Ctx) -> bool {
     open(ctx, &r).is_ok_and(|st| st.changed().unwrap_or(false))
 }
 
-/// True when the built ISO is older than the newest file the build reads: an asset, also one
-/// that was put back, a file the mod adds, the source, or mod.toml.
-fn iso_is_stale(ctx: &Ctx, iso: &Path) -> bool {
-    let Some(built) = mtime(iso) else {
-        return false;
-    };
-    let r = ctx.read();
-    let Ok(st) = open(ctx, &r) else {
-        return false;
-    };
-    let Some(project) = st.project.as_ref() else {
-        return false;
-    };
-    let mut newest: Option<SystemTime> = None;
-    let mut keep = |t: Option<SystemTime>| {
-        if let Some(t) = t {
-            newest = Some(newest.map_or(t, |n| n.max(t)));
-        }
-    };
-    for path in project.original.keys() {
-        keep(mtime(&project.assets.join(path)));
-    }
-    for dir in ["src", "include", "libs", mssb_core::added::FOLDER] {
-        newest_in(&project.root.join(dir), &mut keep);
-    }
-    keep(mtime(&project.root.join("mod.toml")));
-    newest.is_some_and(|t| t > built)
-}
-
-fn mtime(p: &Path) -> Option<SystemTime> {
-    fs::metadata(p).and_then(|m| m.modified()).ok()
-}
-
-/// The newest file under `dir`, looking inside its folders too.
-fn newest_in(dir: &Path, keep: &mut impl FnMut(Option<SystemTime>)) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for e in entries.flatten() {
-        let p = e.path();
-        if p.is_dir() {
-            newest_in(&p, keep);
-        } else {
-            keep(mtime(&p));
-        }
-    }
+/// Whether Play has to build the open decomp folder first.
+pub fn get_build_needed(_ctx: &Ctx, _req: &Req, _p: &Params) -> ApiResult {
+    Resp::json(&json!({ "needed": needs_build(&current_game()) }))
 }
 
 pub fn post_build(ctx: &Ctx, _req: &Req, _p: &Params) -> ApiResult {
@@ -181,9 +134,18 @@ fn log_line(job: &Job, s: &str) {
             }
         }
     });
+    if let Some((done, total)) = steps(s) {
+        job.set_progress(done, total);
+    }
     if !s.trim().is_empty() {
         job.set_note(s.trim());
     }
+}
+
+/// How far ninja is, from the `[3/120]` that its lines start with.
+fn steps(line: &str) -> Option<(u64, u64)> {
+    let (done, total) = line.strip_prefix('[')?.split_once(']')?.0.split_once('/')?;
+    Some((done.trim().parse().ok()?, total.trim().parse().ok()?))
 }
 
 /// Extracts a disc image into the open decomp folder.

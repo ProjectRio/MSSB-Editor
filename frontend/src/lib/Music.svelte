@@ -1,33 +1,103 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
-  import { app } from './state.svelte'
-  import { to } from './router.svelte'
+  // Everything that plays as music, in one list with one player: the streamed tracks, the songs
+  // that the game plays from notes, and the loops it plays as sound effects.
+  import { onMount, tick } from 'svelte'
+  import AddButton from './AddButton.svelte'
+  import ReplaceSound from './ReplaceSound.svelte'
+  import SongImport from './SongImport.svelte'
   import StopJob from './StopJob.svelte'
-  import { api, urls, kb, native, onDropPaths, pollJob, type MusicInfo, type Track, type Job } from './api'
+  import { app } from './state.svelte'
+  import { to, router } from './router.svelte'
+  import { loopKey, songKey } from './places'
+  import { api, urls, kb, native, onDropPaths, pollJob, type MusicInfo, type Track, type MusicLoop, type MusicSong, type Job } from './api'
 
   let info = $state<MusicInfo | null>(null)
-  let file = $state<File | null>(null)
-  let filePath = $state<string | null>(null)
-  let track = $state('')
-  let over = $state(false)
-  let job = $state<Job | null>(null)
-  let msg = $state('')
-  let step = $state<1 | 2>(1)
-  // save-all progress: which track is being saved now
-  let saving = $state<{ i: number; n: number; label: string } | null>(null)
-  let saveMsg = $state('')
-  let stop: AbortController | null = null
-
   let loadErr = $state('')
   async function load() {
-    try { info = await api.music(); loadErr = '' } catch (e: any) { loadErr = e.message; return }
-    if (!track && info.tracks.length) track = info.tracks[0].file
+    try { info = await api.music(); loadErr = '' } catch (e: any) { loadErr = e.message }
   }
-  onMount(load)
-  let undos = app.undos
-  $effect(() => { if (app.undos !== undos) { undos = app.undos; load() } })
+  $effect(() => { app.game; app.version; app.undos; load() })
 
-  function chose(f: File | null, p: string | null) { file = f; filePath = p; step = 2; job = null }
+  // one row of the list, whatever the game plays it from
+  interface Row {
+    key: string; group: string; label: string; note: string; seconds: number; modified: boolean
+    src: string; save: string; page: string | null       // what plays it, its WAV file, and the page of a mod's own
+    track?: Track; loop?: MusicLoop; song?: MusicSong
+  }
+  const GROUPS = ['Menus', 'Stadiums', 'Games and cutscenes', 'Short tunes', 'Custom slots', 'Added by you']
+  const groupOf = (t: Track) => t.custom ? 'Custom slots' : t.category === 'stadium music' ? 'Stadiums' : t.category === 'menu music' ? 'Menus' : 'Games and cutscenes'
+  const rows = $derived.by((): Row[] => {
+    if (!info) return []
+    const v = '?v=' + app.version
+    const out: Row[] = info.loops.map(l => ({
+      key: loopKey(l), group: l.label.startsWith('Star Dash') ? 'Games and cutscenes' : 'Menus', label: l.label, note: l.plays, seconds: l.seconds, modified: l.modified, page: null, loop: l,
+      src: (l.stereo ? urls.audioStereo(l.entry, l.sample) : urls.audio(l.entry, l.sample)) + v,
+      save: l.stereo ? urls.audioStereo(l.entry, l.sample, true) : urls.audioDownload(l.entry, l.sample),
+    }))
+    for (const t of info.tracks) {
+      const there = t.exists && t.entry !== null
+      out.push({ key: t.file, group: groupOf(t), label: t.label, note: t.custom ? 'silent until a mod plays it' : '', seconds: t.seconds, modified: t.modified, page: null, track: t,
+        src: there ? urls.audio(t.entry!, 0) + v : '', save: there ? urls.audioDownload(t.entry!, 0) : '' })
+    }
+    for (const s of info.songs) out.push({ key: songKey(s), group: s.added ? 'Added by you' : 'Short tunes', label: s.label, note: 'made of notes', seconds: s.seconds, modified: s.modified,
+      page: s.added ? to('file', s.entry) : null, song: s, src: urls.songWav(s.entry, s.n) + v, save: urls.songWav(s.entry, s.n) + '?download=1' })
+    for (const e of app.entries.values()) if (e.tag === 'added:stream') out.push({ key: e.path, group: 'Added by you', label: e.name, note: '', seconds: 0, modified: false,
+      page: to('file', e.id), src: urls.audio(e.id, 0) + v, save: urls.audioDownload(e.id, 0) })
+    return out
+  })
+
+  let filter = $state('')
+  let emptySlots = $state(false)
+  const shown = $derived(rows.filter(r => (r.src || !r.track?.custom || emptySlots) && (!filter.trim() || `${r.label} ${r.note} ${r.group}`.toLowerCase().includes(filter.trim().toLowerCase()))))
+  const hiddenSlots = $derived(rows.some(r => r.track?.custom && !r.src))
+
+  // a search result or a link opens on its row
+  let marked = $state('')
+  $effect(() => {
+    const id = router.id
+    if (!id || !rows.length || marked === id) return
+    marked = id; filter = ''
+    tick().then(() => document.getElementById('music-' + id)?.scrollIntoView({ block: 'center' }))
+  })
+
+  // the one player
+  let now = $state<string | null>(null)
+  let paused = $state(true)
+  let player: HTMLAudioElement | undefined = $state()
+  const playing = $derived(rows.find(r => r.key === now) ?? null)
+  async function play(r: Row) {
+    if (now === r.key && player) { if (player.paused) player.play().catch(() => {}); else player.pause(); return }
+    now = r.key
+    await tick()
+    if (player) { player.src = r.src; player.play().catch(() => {}) }
+  }
+  function quiet(r: Row) { if (now === r.key) { player?.pause(); now = null } }
+
+  // replacing and putting back
+  let open = $state<string | null>(null)
+  let note = $state<{ text: string; bad: boolean } | null>(null)
+  let undos = app.undos
+  $effect(() => { if (app.undos !== undos) { undos = app.undos; note = null } })
+  const why = (r: Row) => r.track ? (info?.root ? '' : 'Extract the game to a folder first') : app.canEdit ? '' : 'Prepare the game for editing first'
+  function edit(r: Row) { open = open === r.key ? null : r.key; note = null; file = null; filePath = null; job = null }
+  async function restore(r: Row) {
+    note = null
+    quiet(r)
+    try {
+      if (r.track) await api.musicRestore(r.track.file)
+      else if (r.loop) await api.restoreSound(r.loop.entry, r.loop.sample, r.loop.stereo)
+      else if (r.song) await api.restoreSong(r.song.entry, r.song.n)
+      await app.edited()
+      note = { text: `Restored ${r.label}.`, bad: false }
+    } catch (e: any) { note = { text: e.message, bad: true } }
+  }
+
+  // a streamed track takes any sound file, which is converted
+  let file = $state<File | null>(null)
+  let filePath = $state<string | null>(null)
+  let over = $state(false)
+  let job = $state<Job | null>(null)
+  function chose(f: File | null, p: string | null) { file = f; filePath = p; job = null; note = null }
   async function pickNative(e: Event) {
     const n = native()
     if (!n) return  // let the <input type=file> open
@@ -40,45 +110,47 @@
     const f = e.dataTransfer?.files[0]
     if (f) chose(f, null)
   }
-  onMount(() => onDropPaths(ps => { if (ps.length) chose(null, ps[0]) }, on => (over = on)))
-
-  async function install() {
-    if (!file && !filePath) return
+  onMount(() => onDropPaths(ps => { if (ps.length && rows.find(r => r.key === open)?.track) chose(null, ps[0]) }, on => (over = on)))
+  async function install(r: Row) {
     const fd = new FormData()
     if (file) fd.append('file', file); else fd.append('path', filePath!)
-    fd.append('track', track)
-    msg = ''
+    fd.append('track', r.track!.file)
+    note = null
+    quiet(r)
     try {
       const { job: id } = await api.musicInstall(fd)
       job = await pollJob(id, api.musicJob, j => (job = j))
-      await load()
+      if (job.state === 'done') {
+        const x = job.result
+        note = { text: `Replaced ${r.label}: ${time(x.seconds)}${x.resampled ? `, converted from ${x.source_rate} Hz` : ''}.`, bad: false }
+        open = null; file = null; filePath = null
+      } else if (job.state === 'stopped') note = { text: `Stopped. ${r.label} is unchanged.`, bad: false }
+      else note = { text: job.error ?? 'failed', bad: true }
+      job = null
       await app.edited()
-      if (job.state === 'done') { file = null; filePath = null; step = 1 }
-    } catch (e: any) { msg = e.message }
+    } catch (e: any) { note = { text: e.message, bad: true } }
   }
-  async function restore(t: Track) {
-    try { await api.musicRestore(t.file); await load(); await app.edited() } catch (e: any) { msg = e.message }
-  }
-  const status = (t: Track) => !t.exists ? 'not on disc' : t.modified ? 'replaced' : t.custom ? 'custom' : 'original'
-  const sel = $derived(info?.tracks.find(t => t.file === track))
+  const converting = $derived(job?.state === 'running')
+  const time = (s: number) => s < 60 ? `${Math.round(s * 10) / 10} s` : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`
 
-  // Saves each streamed track as a WAV, one after another, so the browser never runs them at once.
+  // Saves each as a WAV, one after another, so the browser never runs them at once.
+  let saving = $state<{ i: number; n: number; label: string } | null>(null)
+  let saveMsg = $state('')
+  let stop: AbortController | null = null
   async function saveAll() {
-    const list = (info?.tracks ?? []).filter(t => t.exists && t.entry !== null)
+    const list = shown.filter(r => r.save)
     saveMsg = ''
-    if (!list.length) { saveMsg = 'No track can be saved as WAV.'; return }
     const ac = new AbortController()
     stop = ac
     try {
-      for (const [i, t] of list.entries()) {
-        saving = { i: i + 1, n: list.length, label: t.label }
-        const r = await fetch(urls.audioDownload(t.entry!, 0), { signal: ac.signal })
-        if (!r.ok) throw new Error(`${t.label} could not be saved (${r.status}).`)
-        const blob = await r.blob()
-        const href = URL.createObjectURL(blob)
+      for (const [i, r] of list.entries()) {
+        saving = { i: i + 1, n: list.length, label: r.label }
+        const x = await fetch(r.save, { signal: ac.signal })
+        if (!x.ok) throw new Error(`${r.label} could not be saved (${x.status}).`)
+        const href = URL.createObjectURL(await x.blob())
         const a = document.createElement('a')
         a.href = href
-        a.download = t.file.replace(/\.[^.]+$/, '') + '.wav'
+        a.download = `${r.group} - ${r.label}`.replace(/[\\/:*?"<>|]+/g, '-') + '.wav'
         document.body.appendChild(a); a.click(); a.remove()
         setTimeout(() => URL.revokeObjectURL(href), 10000)
       }
@@ -89,104 +161,104 @@
       saving = null; stop = null
     }
   }
-  const noWav = $derived((info?.tracks ?? []).filter(t => !(t.exists && t.entry !== null)).length)
-  const songs = $derived([...app.entries.values()].filter(e => e.kind === 'songs').sort((a, b) => a.id - b.id))
 </script>
 
-<div class="page">
-  <h1>Music</h1>
+<div class="page music">
+  <div class="pagehead">
+    <div>
+      <h1>Music</h1>
+      <div class="dim small">Everything the game plays as music. Voices, crowds and effects are on <a href={to('sounds')}>Sounds</a>.</div>
+    </div>
+    <div class="row">
+      <input type="search" placeholder="Find music…" bind:value={filter}>
+      {#if saving}
+        <span class="dim small">Saving {saving.i} of {saving.n}: {saving.label}</span>
+        <button onclick={() => stop?.abort()}>Cancel</button>
+      {:else}
+        <button onclick={saveAll} disabled={!shown.some(r => r.save)}>Save all as WAV</button>
+      {/if}
+      <AddButton kind="music" />
+    </div>
+  </div>
+  {#if saveMsg}<p class="dim small">{saveMsg}</p>{/if}
   {#if loadErr}<div class="card warn">{loadErr}</div>{/if}
   {#if !info}
     {#if !loadErr}<div class="dim">loading…</div>{/if}
-  {:else if !info.root}
-    <div class="card warn">Your game is view only (a disc image). <a href={to('settings')}>Extract it to a folder</a> to replace music. You can still listen below.</div>
-  {/if}
-
-  {#if info?.root}
-    <div class="card flow">
-      <h2>Replace a track</h2>
-      <div class="steps">
-        <div class="step" class:done={step === 2}>
-          <b>1. Pick your song</b>
-          <div class="drop" class:over ondragover={e => { e.preventDefault(); over = true }} ondragleave={() => (over = false)} ondrop={drop} role="region" aria-label="drop audio">
-            {#if file || filePath}
-              <div>🎵 <b>{file ? file.name : filePath}</b>{#if file} <span class="dim">({kb(file.size)})</span>{/if}</div>
-              <button style="margin-top:6px" onclick={() => chose(null, null)}>choose another</button>
-            {:else}
-              Drop an audio file here<br>
-              <label class="btn" style="display:inline-block;margin-top:8px" onclick={pickNative}>Browse… <input type="file" accept="audio/*,.wav,.mp3,.flac,.ogg,.m4a,.aac,.opus,.wma" hidden onchange={e => chose((e.target as HTMLInputElement).files?.[0] ?? null, null)}></label>
-              <div class="dim" style="font-size:12px;margin-top:6px">wav{info.backends.length ? ', mp3, flac, ogg' : ''}{info.backends.includes('ffmpeg') ? ', m4a, aac, opus, wma' : ''} · any sample rate, converted automatically</div>
-            {/if}
-          </div>
-        </div>
-        <div class="step">
-          <b>2. Choose what it replaces</b>
-          <select bind:value={track}>
-            {#each info.tracks as t}<option value={t.file}>{t.label} ({t.category})</option>{/each}
-          </select>
-          {#if sel}
-            <div class="dim" style="margin-top:6px">
-              {#if sel.custom}Custom slots are silent until a mod points a stage at them; pick a real track to hear your song in game.
-              {:else}The track is {sel.seconds} s long now. Your song can be any length: the game plays all of it, and stadium and menu music starts again at the end.{/if}
-            </div>
-          {/if}
-          {#if app.canAdd}<div class="dim small" style="margin-top:6px">To add a song beside the game's own, for your C code to play, use <b>Add a file…</b> in <a href={to('files', 'added')}>All files</a>.</div>{/if}
-        </div>
-        <div class="step">
-          <b>3. Install</b>
-          <div class="row">
-            <button class="primary" disabled={(!file && !filePath) || job?.state === 'running'} onclick={install}>Install</button>
-            {#if job?.state === 'running'}<span class="bar"><i style="width:{Math.round(job.progress * 100)}%"></i></span> encoding {Math.round(job.progress * 100)}% <StopJob {job} />{/if}
-            {#if job?.state === 'stopped'}<span class="dim">Stopped. The track is unchanged.</span>{/if}
-          </div>
-          {#if job?.state === 'error'}<div class="warn">{job.error}</div>{/if}
-          {#if job?.state === 'done'}
-            <div class="ok" style="margin-top:6px">Installed over <b>{job.track}</b>: {job.result.seconds.toFixed(1)} s{job.result.resampled ? `, converted from ${job.result.source_rate} Hz` : ''}. The original was backed up; use “Restore” below to undo.</div>
-          {/if}
-          {#if msg}<div class="warn">{msg}</div>{/if}
-        </div>
-      </div>
-    </div>
-  {/if}
-
-  <section class="block">
-    <div class="row head">
-      <h2>All tracks</h2>
-      {#if saving}
-        <span class="dim">Saving {saving.i} of {saving.n}: {saving.label}</span>
-        <button onclick={() => stop?.abort()}>Cancel</button>
-      {:else}
-        <button onclick={saveAll} disabled={!info}>Save all as WAV</button>
+  {:else}
+    {#if !info.root}<div class="card warn">Your game is view only (a disc image). <a href={to('settings')}>Extract it to a folder</a> to replace music. You can still listen.</div>{/if}
+    {#if note && !open}<p class="small {note.bad ? 'warn' : 'ok'}">{note.text}</p>{/if}
+    {#each GROUPS as g}
+      {@const list = shown.filter(r => r.group === g)}
+      {#if list.length}
+        <h2>{g}</h2>
+        <ul>
+          {#each list as r (r.key)}
+            <li id={'music-' + r.key} class:on={now === r.key} class:marked={marked === r.key}>
+              <div class="line">
+                <button class="go" onclick={() => play(r)} disabled={!r.src} title={r.src ? 'play' : 'not on the disc'} aria-label={`play ${r.label}`}>{now === r.key && !paused ? '⏸' : '▶'}</button>
+                <span class="nm">{#if r.page}<a href={r.page}>{r.label}</a>{:else}{r.label}{/if}{#if r.note}<span class="dim small">{r.note}</span>{/if}</span>
+                {#if r.modified}<span class="ok small">replaced</span>{/if}
+                {#if r.track && !r.src}<span class="dim small">empty</span>{/if}
+                <span class="dim len">{r.seconds ? time(r.seconds) : ''}</span>
+                {#if r.save}<a class="small" href={r.save} download>WAV</a>{/if}
+                {#if r.song}<a class="small" href={urls.midi(r.song.entry, r.song.n)} title="the notes alone">MIDI</a><a class="small" href={urls.songKit(r.song.entry, r.song.n)} title="the notes, the game's instruments and a Read me, to change the song in a music program">Kit</a>{/if}
+                {#if !r.page}
+                  <button onclick={() => edit(r)} disabled={!!why(r) || converting} title={why(r)} aria-expanded={open === r.key}>Replace…</button>
+                  {#if r.modified}<button class="danger" onclick={() => restore(r)} disabled={!!why(r) || converting}>Restore</button>{/if}
+                {/if}
+              </div>
+              {#if open === r.key}
+                <div class="form">
+                  {#if r.track}
+                    <div class="drop" class:over ondragover={e => { e.preventDefault(); over = true }} ondragleave={() => (over = false)} ondrop={drop} role="region" aria-label="drop audio">
+                      <label class="btn" onclick={pickNative}>{file || filePath ? 'Choose another…' : 'Choose a song…'} <input type="file" accept="audio/*,.wav,.mp3,.flac,.ogg,.m4a,.aac,.opus,.wma" hidden onchange={e => chose((e.target as HTMLInputElement).files?.[0] ?? null, null)}></label>
+                      {#if file || filePath}<b>{file ? file.name : filePath?.split(/[\\/]/).pop()}</b>{#if file}<span class="dim">{kb(file.size)}</span>{/if}
+                      {:else}<span class="dim small">or drop one here. wav{info.backends.length ? ', mp3, flac, ogg' : ''}{info.backends.includes('ffmpeg') ? ', m4a, aac, opus, wma' : ''}</span>{/if}
+                      <span class="grow"></span>
+                      {#if converting}<span class="bar"><i style="width:{Math.round(job!.progress * 100)}%"></i></span> {Math.round(job!.progress * 100)}% <StopJob job={job!} />
+                      {:else}<button class="primary" disabled={!file && !filePath} onclick={() => install(r)}>Replace {r.label}</button>{/if}
+                    </div>
+                    <p class="dim small">Your song can have any length.{r.track.category.includes('stadium') || r.track.category.includes('menu') ? ' The game starts it again at the end.' : ''}</p>
+                    {#if note}<p class="small {note.bad ? 'warn' : 'ok'}">{note.text}</p>{/if}
+                  {:else if r.loop}
+                    <ReplaceSound entry={r.loop.entry} sample={r.loop.sample} stereo={r.loop.stereo} rate={r.loop.rate} name={r.label} room={r.loop.room} oncancel={() => (open = null)}
+                      ondone={async text => { quiet(r); open = null; note = { text: text + '.', bad: false }; await app.edited() }} />
+                  {:else if r.song}
+                    {#key r.key}<SongImport id={r.song.entry} n={r.song.n} title={r.label} onchanged={() => app.edited()} onclose={() => (open = null)} />{/key}
+                  {/if}
+                </div>
+              {/if}
+            </li>
+          {/each}
+        </ul>
       {/if}
+    {/each}
+    {#if hiddenSlots && !filter.trim()}<label class="small dim"><input type="checkbox" bind:checked={emptySlots}> Show the empty custom slots, which only a mod plays</label>{/if}
+    {#if !shown.length && filter.trim()}<p class="dim">Nothing matches.</p>{/if}
+  {/if}
+  {#if playing}
+    <div class="player">
+      <b>{playing.label}</b>
+      <audio controls bind:this={player} bind:paused></audio>
+      <button onclick={() => quiet(playing!)} title="close the player" aria-label="close the player">✕</button>
     </div>
-    {#if songs.length}<div class="dim small" style="margin-bottom:6px">The short tunes at the start of a game, a home run and so on are made of notes: {#each songs as e, i (e.id)}{i ? ', ' : ''}<a href={to('file', e.id)}>{app.nameOf(e)}</a>{/each}. Play them, or bring your own as MIDI.</div>{/if}
-    {#if !saving && saveMsg}<div class="dim small" style="margin-bottom:6px">{saveMsg}</div>{/if}
-    {#if noWav}<div class="dim small" style="margin-bottom:6px">{noWav} {noWav === 1 ? 'track is' : 'tracks are'} not on disc, so {noWav === 1 ? 'it is' : 'they are'} left out of Save all.</div>{/if}
-    <table class="tracks">
-      <thead><tr><th>Track</th><th>Type</th><th>Status</th><th>Length</th><th>Listen</th><th></th></tr></thead>
-      <tbody>
-        {#each info?.tracks ?? [] as t}
-          <tr>
-            <td><b>{t.label}</b><div class="dim" style="font-size:11px">{t.file}</div></td>
-            <td class="dim">{t.category}</td>
-            <td class:ok={t.modified}>{status(t)}</td>
-            <td>{t.exists ? t.seconds + ' s' : ''}</td>
-            <td>{#if t.exists && t.entry !== null}<audio controls preload="none" src={urls.audio(t.entry, 0)} style="height:30px;width:260px"></audio>{/if}</td>
-            <td>{#if t.modified}<button class="danger" onclick={() => restore(t)}>Restore original</button>{/if}</td>
-          </tr>
-        {/each}
-      </tbody>
-    </table>
-  </section>
+  {/if}
 </div>
 
 <style>
-  .flow { margin-top: 10px; }
-  .steps { display: grid; grid-template-columns: 1.2fr 1fr 1fr; gap: 16px; }
-  .step > b { display: block; margin-bottom: 8px; }
-  .step select { width: 100%; }
-  .head { margin-bottom: 8px; }
-  .head h2 { margin: 0; }
-  .tracks { width: 100%; }
-  @media (max-width: 1000px) { .steps { grid-template-columns: 1fr; } }
+  h2 { font-size: 14px; margin: 18px 0 6px; }
+  ul { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
+  li + li { border-top: 1px solid var(--line); }
+  li.on { background: var(--sel); }
+  li.marked { box-shadow: inset 3px 0 var(--acc); }
+  .line { display: flex; align-items: center; gap: 12px; padding: 5px 10px; }
+  .go { width: 32px; height: 30px; padding: 0; border-radius: 15px; flex: none; }
+  .nm { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; }
+  .len { width: 56px; text-align: right; font-variant-numeric: tabular-nums; }
+  .form { padding: 4px 10px 10px 54px; }
+  .drop { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; text-align: left; padding: 10px 12px; }
+  .grow { flex: 1; }
+  p { margin: 6px 0; }
+  .player { position: sticky; bottom: 0; display: flex; align-items: center; gap: 12px; margin-top: 16px; padding: 8px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 -4px 16px #0006; z-index: 5; }
+  .player audio { flex: 1; height: 34px; }
 </style>

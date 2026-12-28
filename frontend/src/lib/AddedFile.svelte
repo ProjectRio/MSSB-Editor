@@ -23,7 +23,7 @@
   const variable = $derived((a?.name.split('/').pop() ?? '').split(/[^A-Za-z0-9]+/).filter(Boolean)
     .map((w, i) => i ? w[0].toUpperCase() + w.slice(1) : w.toLowerCase()).join('').replace(/^(?=\d)/, 'file'))
   const kind = $derived(app.entries.get(id)?.kind)
-  const guide = $derived(kind === 'songs' ? 'songs-from-midi' : kind === 'anim' ? 'animations' : '')
+  const guide = $derived(kind === 'songs' ? 'songs-from-midi' : kind === 'anim' ? 'animations' : a?.sounds ? 'sounds' : a?.stream ? 'streamed-music' : 'use-it-in-c')
   const code = $derived(!a ? ''
     : a.sounds ? `#include "musyx/musyx.h"\n#include "${a.header}"\n\n` + a.sounds.names.map(n => `sndFXStart(${n}, 0x7F, SOUND_PAN_CENTER);`).join('\n')
     : a.stream ? `#include "main/sound/jukebox.h"\n#include "${a.header}"\n\nStreamDescriptor ${variable}Stream = { ${a.c_name} };`
@@ -52,22 +52,41 @@
 {#if error}<p class="warn small">{error}</p>{/if}
 {#if a}
   <section class="block">
+    <div class="state" class:used={a.used_in.length > 0}>
+      {#if a.used_in.length}
+        <b>{a.built ? 'The game uses this.' : 'Your code uses this. Press Play to build it into the game.'}</b>
+        <p class="small">Used in {#each a.used_in.slice(0, 8) as u, i}{i ? ', ' : ''}<code>{u}</code>{/each}{a.used_in.length > 8 ? ` and ${a.used_in.length - 8} more places` : ''}.</p>
+      {:else}
+        <b>The game doesn't use this yet.</b>
+        {#if a.copy_c_name && a.copy_used_in.length}
+          <p class="small">To put it in the original's place, open {#each a.copy_used_in.slice(0, 4) as u, i}{i ? ' or ' : ''}<code>{u}</code>{/each}{a.copy_used_in.length > 4 ? ` (or ${a.copy_used_in.length - 4} more places)` : ''} in your folder:</p>
+          <ol class="small">
+            <li>Change <code>{a.copy_c_name}</code> to <code>{a.c_name}</code> there.</li>
+            <li>Add <code>#include "{a.header}"</code> at the top of that file.</li>
+            <li>Press Play.</li>
+          </ol>
+        {:else if a.stream}
+          <p class="small">To play it in place of one of the game's songs, open <code>src/main/team_management/character_tables.c</code> in your folder:</p>
+          <ol class="small">
+            <li>Find the song in the list <code>streamDescriptors</code>, and change its line to <code>{`{ ${a.c_name} },`}</code></li>
+            <li>Add <code>#include "{a.header}"</code> at the top of that file.</li>
+            <li>Press Play.</li>
+          </ol>
+        {:else}
+          <p class="small">Your C code has to load it. The code below is the start, and <a href="https://github.com/ProjectRio/MSSB-Editor/blob/main/docs/added-assets.md#{guide}" target="_blank" rel="noreferrer">How to use it</a> has the rest to copy. Then press Play.</p>
+        {/if}
+      {/if}
+    </div>
     <h2>In your code</h2>
     <div class="code">
       <pre>{code}</pre>
       <button onclick={copy}>{copied ? 'Copied' : 'Copy'}</button>
     </div>
-    {#if guide}<p class="dim small">Your code has to load the file before it can play it. <a href="https://github.com/ProjectRio/MSSB-Editor/blob/main/docs/added-assets.md#{guide}" target="_blank" rel="noreferrer">How to play it</a> has code to copy.</p>{/if}
     {#if a.sounds}
-      <p class="dim small">These work once your code has loaded the group <code>{a.sounds.group}</code>. <a href="https://github.com/ProjectRio/MSSB-Editor/blob/main/docs/added-assets.md#sounds" target="_blank" rel="noreferrer">How to load it</a> has code to copy.</p>
+      <p class="dim small">These work once your code has loaded the group <code>{a.sounds.group}</code>.</p>
       <p class="small" class:dim={a.sounds.memory <= a.sounds.free} class:warn={a.sounds.memory > a.sounds.free}>
         Takes {kb(a.sounds.memory)} of the game's audio memory while loaded. The game leaves {kb(a.sounds.free)} free in its fullest scene, {a.sounds.scene}{a.sounds.memory > a.sounds.free ? ', so sounds will be wrong if it is loaded there' : ''}.
       </p>
-    {/if}
-    {#if a.used_in.length}
-      <p class="small">Used in {#each a.used_in.slice(0, 8) as u, i}{i ? ', ' : ''}<code>{u}</code>{/each}{a.used_in.length > 8 ? ` and ${a.used_in.length - 8} more places` : ''}.</p>
-    {:else}
-      <p class="dim small">No code uses it yet, so nothing {a.stream ? 'plays' : 'loads'} it. Build still packs it.</p>
     {/if}
     {#if a.made_by_build}
       <p class="small" class:dim={a.made_by_build.there}>The folder's build makes this file, at <code>{a.made_by_build.path}</code>. {a.made_by_build.there ? 'To change it, change what it is made from and build again.' : "It isn't made yet: Build makes it, and then this page shows what is in it."}</p>
@@ -77,7 +96,7 @@
     {/if}
     <div class="row">
       <button onclick={() => renaming = true}>Rename…</button>
-      {#if !removing}<button class="danger" onclick={() => removing = true}>Remove…</button>{/if}
+      {#if !removing}<button class="danger" onclick={() => removing = true}>Delete…</button>{/if}
     </div>
     {#if removing}
       <div class="confirm">
@@ -96,6 +115,10 @@
 {/if}
 
 <style>
+  .state { padding: 10px 12px; margin-bottom: 14px; border: 1px solid var(--amber); border-radius: 6px; }
+  .state.used { border-color: var(--acc2); }
+  .state p { margin: 6px 0 0; }
+  ol { margin: 6px 0 0; padding-left: 20px; }
   h2 { font-size: 14px; margin: 0 0 8px; }
   .code { display: flex; align-items: flex-start; gap: 10px; }
   pre { margin: 0; padding: 10px 12px; background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; overflow-x: auto; user-select: text; }

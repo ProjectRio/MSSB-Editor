@@ -1,6 +1,6 @@
 <script lang="ts" module>
   /** A thing drawn in the park: every model of `urls` at one place. */
-  export interface SceneItem { id: string; urls: string[]; pos: number[]; rot: number; scale: number[]; area: number[][]; areaBad: boolean; aims: SceneAim[] }
+  export interface SceneItem { id: string; urls: string[]; pos: number[]; rot: number; scale: number[]; area: number[][]; areaBad: boolean; aims: SceneAim[]; person?: string }   // person: a fielder, drawn as a figure with this name
   /** Directions it throws in: degrees with the clock from straight out, seen from above. */
   export interface SceneAim { from: number; spread: number; reach: number; colour: number }
   /** The corners of an area as one goes around it, whatever their own order. */
@@ -21,14 +21,14 @@
   // handles to move or turn it. It draws what it is given and says what was asked for.
   import { onMount, untrack } from 'svelte'
   import * as THREE from 'three'
-  import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
+  import type { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
   import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js'
   import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
   import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js'
   import { urls, type ParkPoint } from './api'
   import { bend, fenceAt, type Bend } from './fence'
   import { modelLoader } from './layers'
-  import { collisionMesh, disposeScene, dress, FlyCamera, isGlare, isSky, nearPlane, type CollisionJson, type TagLegend } from './scene3d'
+  import { collisionMesh, disposeScene, dress, isGlare, isSky, ViewCamera, type CollisionJson, type TagLegend } from './scene3d'
 
   let { entry, items, scenery = [], points = [], layers, selected, mode, height, turn, animate = true, lit = true, legend = $bindable([]), names = $bindable({}), fence = null, onselect, onmove, oncorner, onfence, onkey }: {
     entry: number
@@ -52,14 +52,15 @@
     onkey?: (e: KeyboardEvent) => void
   } = $props()
 
-  const RADIUS = 200                // about the size of a park, which sets how fast the camera flies
+  const RADIUS = 200                // about the size of a park, which sets how fast the camera moves
+  let zoom = $state(1)
   const IDLE = /taiki|normal|kihon|walk/   // of a thing's several animations, the one it rests in
   const DEG = Math.PI / 180
 
   let canvas: HTMLCanvasElement
   let msg = $state('loading…')
   let ready = $state(false)
-  let renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera, controls: OrbitControls, gizmo: TransformControls
+  let renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera, controls: OrbitControls, view: ViewCamera, gizmo: TransformControls
   const scene = new THREE.Scene()
   const thingsRoot = new THREE.Group(), sceneryRoot = new THREE.Group(), pointsRoot = new THREE.Group()
   const cornersRoot = new THREE.Group(), aimsRoot = new THREE.Group(), fenceRoot = new THREE.Group()
@@ -101,11 +102,9 @@
     scene.background = new THREE.Color(0x101216)
     camera = new THREE.PerspectiveCamera(45, 1, 0.1, 100000)
     canvas.addEventListener('pointerdown', grab)   // before the camera's, which it can hold back
-    controls = new OrbitControls(camera, canvas)
-    controls.zoomToCursor = true
-    controls.zoomSpeed = 1.4
+    view = new ViewCamera(canvas, camera, () => RADIUS, () => [field, thingsRoot, sceneryRoot], z => (zoom = z))
+    controls = view.controls
     controls.maxDistance = 1500
-    const fly = new FlyCamera(canvas, camera, controls, () => RADIUS)
     // a soft ambient plus a headlight riding on the camera, for the lit materials
     scene.add(new THREE.AmbientLight(0xffffff, 1.6))
     const head = new THREE.DirectionalLight(0xffffff, 1.8); head.position.set(0.3, 0.6, 1); camera.add(head); scene.add(camera)
@@ -130,9 +129,7 @@
         for (const x of holders.values()) for (const m of x.mixers) m.update(dt)
         for (const g of sceneryRoot.children) for (const m of (g.userData.mixers ?? []) as THREE.AnimationMixer[]) m.update(dt)
       }
-      fly.update(dt)
-      nearPlane(camera, controls, RADIUS)
-      controls.update()
+      view.update(dt)
       renderer.render(scene, camera)
       requestAnimationFrame(tick)
     }
@@ -321,7 +318,7 @@
     }
   })
 
-  // bases and fielders: a dot on the ground with its name
+  // the bases: a dot on the ground with its name
   function label(text: string, colour: string) {
     const c = document.createElement('canvas'); c.width = 256; c.height = 64
     const x = c.getContext('2d')!
@@ -336,13 +333,20 @@
   $effect(() => {
     pointsRoot.clear()
     for (const p of points) {
-      const colour = p.what === 'base' ? '#ffffff' : '#7ec8a0'
-      const dot = new THREE.Mesh(new THREE.CircleGeometry(0.7, 20).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: colour, depthTest: false, transparent: true }))
+      const dot = new THREE.Mesh(new THREE.CircleGeometry(0.7, 20).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#ffffff', depthTest: false, transparent: true }))
       dot.position.set(p.pos[0], 0.1, p.pos[1]); dot.renderOrder = 3e5
-      const l = label(p.name, colour); l.position.copy(dot.position)
+      const l = label(p.name, '#ffffff'); l.position.copy(dot.position)
       pointsRoot.add(dot, l)
     }
   })
+
+  /** A plain figure, about as tall as a character. */
+  function figure(into: THREE.Group) {
+    const look = new THREE.MeshLambertMaterial({ color: 0x7ec8a0 })
+    const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.4, 0.7, 4, 12), look), head = new THREE.Mesh(new THREE.SphereGeometry(0.42, 16, 12), look)
+    body.position.y = 0.75; head.position.y = 1.75
+    into.add(body, head)
+  }
 
   function build(h: Holder, it: SceneItem, key: string) {
     h.key = key
@@ -351,6 +355,7 @@
       h.group.clear(); h.mixers = []
       const inner = new THREE.Group()
       for (const g of all) if (g) stand(g, inner, h.mixers)
+      if (it.person) figure(inner)
       // still something to click when there is nothing to draw
       if (!inner.children.length) inner.add(new THREE.Mesh(new THREE.OctahedronGeometry(1.2), new THREE.MeshBasicMaterial({ color: 0xe6b450 })))
       inner.updateMatrixWorld(true)
@@ -361,6 +366,7 @@
       h.outline.renderOrder = 4e5
       h.outline.visible = selected === it.id
       h.group.add(inner, h.outline)
+      if (it.person) { const l = label(it.person, '#7ec8a0'); l.position.y = 2.3; h.group.add(l) }
     })
   }
 
@@ -532,15 +538,11 @@
 
   /** Behind home plate, looking at the outfield. */
   export function reset() {
-    camera.position.set(0, 42, 48)
-    controls.target.set(0, 0, -42)
-    controls.update()
+    view.place(new THREE.Vector3(0, 42, 48), new THREE.Vector3(0, 0, -42))
   }
   /** From above, with the outfield at the top. */
   export function above() {
-    camera.position.set(0, 190, -49.9)
-    controls.target.set(0, 0, -50)
-    controls.update()
+    view.place(new THREE.Vector3(0, 190, -49.9), new THREE.Vector3(0, 0, -50))
   }
   function large(id: string): number {
     const o = holders.get(id)?.outline
@@ -556,9 +558,7 @@
     const field = new THREE.Vector3(-at.x, 0, -42 - at.z)
     if (field.length() > 25) from.copy(field.normalize()).setY(0.6).normalize()
     from.multiplyScalar(it ? Math.max(22, large(id) * 2.5) : 40)
-    controls.target.copy(at)
-    camera.position.copy(at).add(from)
-    controls.update()
+    view.place(from.add(at), at)
   }
   /** Whether a thing is on screen. */
   export function inView(id: string): boolean {
@@ -580,11 +580,13 @@
     onpointerdown={e => (down = { x: e.clientX, y: e.clientY, gizmo: dragging || corner !== null || !!gizmo?.axis })}
     onpointermove={drag} onpointercancel={drop}
     onpointerup={e => { drop(); pick(e) }} onkeydown={onkey}></canvas>
+  {#if zoom > 1.01}<button class="chip zoom" onclick={() => view.zoom(1)} title="Shift + scroll zooms">Zoom {zoom.toFixed(1)}× · back to 1×</button>{/if}
   {#if msg}<span class="msg dim small">{msg}</span>{/if}
 </div>
 
 <style>
   .view { position: relative; width: 100%; height: 100%; min-width: 0; }
   canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; background: #101216; outline: none; }
+  .zoom { position: absolute; right: 10px; bottom: 8px; }
   .msg { position: absolute; left: 10px; bottom: 8px; pointer-events: none; }
 </style>

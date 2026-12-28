@@ -152,7 +152,7 @@
           {#if canEdit}<button class="small" disabled={busy} onclick={e => { e.stopPropagation(); edit(r) }}>Replace…</button>{/if}
           {#if own && canEdit && sfx.length > 1}
             {#if removing === r.key}<button class="small danger" disabled={busy} onclick={e => { e.stopPropagation(); remove(r) }}>Delete the file</button>
-            {:else}<button class="small" disabled={busy} onclick={e => { e.stopPropagation(); removing = r.key }}>Remove…</button>{/if}
+            {:else}<button class="small" disabled={busy} onclick={e => { e.stopPropagation(); removing = r.key }}>Delete…</button>{/if}
           {/if}
           {#if canEdit && isChanged(r)}<button class="small" disabled={busy} onclick={e => { e.stopPropagation(); restore(r) }}>Restore</button>{/if}{/if}</td>
       </tr>

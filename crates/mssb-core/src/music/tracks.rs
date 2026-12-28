@@ -30,6 +30,27 @@ pub const STOCK_TRACKS: &[(&str, &str)] = &[
     ("star_03_h.adp", "Star Chance 2 (unused)"),
 ];
 
+/// The music that the game plays as a looping sound effect: the effect's name in the decomp, what
+/// the music is, and where it plays.
+pub const LOOPS: &[(&str, &str, &str)] = &[
+    (
+        "SFX_MENU_MUSIC",
+        "Main menu",
+        "also the character select, minigame and practice menus",
+    ),
+    ("SFX_TITLE", "Title screen", "the demo starts when it ends"),
+    (
+        "SFX_DICTIONARY_MUSIC",
+        "Dictionary",
+        "while the dictionary is open",
+    ),
+    (
+        "SFX_MINI_STAR_HELD_MUSIC",
+        "Star Dash, holding the star",
+        "a minigame",
+    ),
+];
+
 /// The ten `custom_NN_h.adp` slots, as (file name, label).
 pub fn custom_slots() -> Vec<(String, String)> {
     (1..=10)

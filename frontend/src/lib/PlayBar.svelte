@@ -1,6 +1,6 @@
 <script lang="ts">
-  // Build (a decomp folder: compiles it and writes the ISO), Make ISO (an extracted game) and
-  // Play (Dolphin/Rio on the game).
+  // Play (Dolphin/Rio on the game; a decomp folder is built first when anything changed), and
+  // Make ISO (an extracted game).
   import { api, native, pollJob, type Job } from './api'
   import { app } from './state.svelte'
   import { mayGo, BUILD, MAKE_ISO, PLAY } from './unsaved.svelte'
@@ -9,14 +9,22 @@
 
   let job = $state<Job | null>(null)
   let open = $state(false)
+  let menu = $state(false)
+  let starting = $state(false)
   let playMsg = $state('')
   let playBad = $state(false)   // the message is an error, or a warning: it stays until dismissed
   let logEl = $state<HTMLPreElement>()
 
   const building = $derived(job?.state === 'running')
 
-  async function build() {
-    if (!(await mayGo(BUILD))) return
+  async function buildOnly() {
+    menu = false
+    if (await mayGo(BUILD)) await build()
+  }
+
+  /** Builds the decomp folder. True when it worked. */
+  async function build(): Promise<boolean> {
+    job = { id: '', state: 'running', progress: 0, log: [] }
     open = true
     playMsg = ''
     try {
@@ -29,6 +37,7 @@
     if ([...app.entries.values()].some(e => e.tag === 'added:built')) {
       await api.refreshAdded().then(() => app.edited()).catch(() => {})
     }
+    return job.state === 'done'
   }
 
   // the ISO of an extracted game
@@ -48,15 +57,16 @@
 
   async function play(made = false) {
     if (!made && !(await mayGo(PLAY))) return
-    playMsg = ''; playBad = false
+    playMsg = ''; playBad = false; menu = false; starting = true
     try {
+      if (!made && app.game?.project && await api.buildNeeded()) {
+        if (!(await build())) return   // the log is open and says why
+        // the log goes away, unless the ISO can crash in Rio, which it says
+        open = !!(await api.moved().catch(() => null))
+      }
       const r = await api.play(made)
       playMsg = `Started ${r.emulator.split(/[\\/]/).pop()} on ${r.target.split(/[\\/]/).pop()}`
-      if (r.stale) {
-        // the ISO still starts, but without the last changes
-        playMsg += '. This ISO is older than your last change. Build to include it.'
-        playBad = true
-      } else if (r.without_edits) {
+      if (r.without_edits) {
         playMsg += '. This is the original disc, without your changes: your folder has only part of the game. Make an ISO to play them.'
         playBad = true
       } else {
@@ -65,7 +75,7 @@
     } catch (e: any) {
       playMsg = e.message
       playBad = true
-    }
+    } finally { starting = false }
   }
   function dismiss() { playMsg = ''; playBad = false }
 
@@ -76,25 +86,28 @@
 </script>
 
 {#if app.game?.ok}
-  {#if app.game.project}
-    <button disabled={building} onclick={build} title="compile the decomp folder and write its ISO">
-      {building ? 'Building…' : 'Build'}
-    </button>
-  {/if}
   {#if app.game.writable && !app.game.project}
     <button disabled={iso?.state === 'running'} onclick={makeIso} title="write the game with your changes to an ISO, to play it outside the editor">{iso?.state === 'running' ? 'Making ISO…' : 'Make ISO…'}</button>
   {/if}
-  <button onclick={() => play()} title={app.game.project ? 'start the built ISO in Dolphin/Rio' : 'start the game in Dolphin/Rio'}>Play</button>
-  {#if job && !open}
-    <button class:warn={job.state === 'error'} onclick={() => (open = true)}>
-      {job.state === 'running' ? 'build log' : job.state === 'done' ? 'built' : job.state === 'stopped' ? 'build stopped' : 'build failed'}
-    </button>
-  {/if}
+  <span class="play">
+    <button disabled={building || starting} onclick={() => play()} title={app.game.project ? 'Starts the game in Dolphin/Rio. Builds it first when anything changed.' : 'Starts the game in Dolphin/Rio'}>{building ? 'Building…' : starting ? 'Starting…' : 'Play'}</button>
+    {#if app.game.project}
+      <button class="more" onclick={() => (menu = !menu)} aria-expanded={menu} aria-label="Build" title="Build only, and the build's log">▾</button>
+      {#if menu}
+        <div class="menu">
+          <button disabled={building} onclick={buildOnly}>Build only</button>
+          <button disabled={!job} onclick={() => { menu = false; open = true }} title={job ? '' : 'Nothing was built yet since the editor started'}>Show the log</button>
+        </div>
+      {/if}
+    {/if}
+  </span>
   {#if playMsg}
     <span class="msg" class:warn={playBad} class:dim={!playBad}>{playMsg}</span>
     {#if playBad}<button class="close" onclick={dismiss} title="hide this message" aria-label="hide this message">✕</button>{/if}
   {/if}
 {/if}
+
+<svelte:window onclick={e => { if (menu && !(e.target as Element).closest('.play')) menu = false }} onkeydown={e => { if (e.key === 'Escape') menu = false }} />
 
 {#if isoOpen && iso}
   <div class="buildlog">
@@ -116,9 +129,9 @@
   <div class="buildlog">
     <div class="head">
       <b>Build</b>
-      {#if job.state === 'running'}<span class="dim">{job.note}</span><StopJob {job} />
+      {#if job.state === 'running'}{#if job.progress}<span class="bar"><i style="width:{Math.round(job.progress * 100)}%"></i></span>{/if}<span class="dim">{job.note}</span>{#if job.id}<StopJob {job} />{/if}
       {:else if job.state === 'done'}<span class="ok">Built {job.result?.iso}</span>
-        <button class="primary" onclick={() => play()}>Play</button>
+        {#if !starting}<button class="primary" onclick={() => play()}>Play</button>{/if}
       {:else if job.state === 'stopped'}<span class="dim">Build stopped. The last ISO is unchanged.</span>
       {:else}<span class="warn">Build failed</span>{/if}
       <button class="close" onclick={() => (open = false)} title="hide (the build keeps running)">✕</button>
@@ -130,6 +143,13 @@
 {/if}
 
 <style>
+  .play { position: relative; display: inline-flex; }
+  .play > button:first-child:not(:last-child) { border-radius: 6px 0 0 6px; }
+  .more { border-left: none; border-radius: 0 6px 6px 0; padding: 6px 8px; }
+  .menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 60; display: flex; flex-direction: column; min-width: 140px; padding: 4px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 8px 30px #0008; }
+  .menu button { background: none; border: none; text-align: left; white-space: nowrap; }
+  .menu button:hover:not(:disabled) { background: var(--sel); }
   .msg { font-size: 12px; max-width: 340px; overflow: hidden; text-overflow: ellipsis; }
   .err { padding: 8px 10px; color: var(--warn); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; font-size: 13px; max-height: 30vh; overflow: auto; border-bottom: 1px solid var(--line); }
   .buildlog { position: fixed; right: 16px; top: 52px; width: min(760px, calc(100vw - 32px)); max-height: 60vh; display: flex; flex-direction: column;

@@ -7,7 +7,8 @@
 //!   `build.py` of its own does all of that itself, and the editor runs it.
 //! - a disc (an image or an extracted folder) has no build yet.
 //!
-//! *Play* starts the emulator on the game: a project's built ISO, a disc image
+//! *Play* starts the emulator on the game: a project's ISO (built first when
+//! [`needs_build`] says so), a disc image
 //! as it is, or an extracted folder through its `sys/main.dol` (Dolphin boots an
 //! extracted game from there, so a disc needs no build to be tested).
 //!
@@ -24,10 +25,12 @@ use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use anyhow::{bail, Context, Result};
 use serde::Serialize;
 use serde_json::{Map, Value};
+use sha1::{Digest, Sha1};
 
 use crate::cancel;
 use crate::config;
@@ -50,11 +53,94 @@ fn project_iso(root: &Path, release: &Release) -> PathBuf {
     newest.unwrap_or(usual)
 }
 
+/// Beside the ISO: what the build that made it read, and the ISO it made.
+const INPUTS: &str = "mssb.inputs";
+
+/// Every file the build of the folder at `root` can read, as one hash of their names, sizes and
+/// times. Edits made outside the editor count too, and so do files that are gone.
+fn inputs(root: &Path) -> String {
+    /// Made by the build, or not read by it.
+    const OTHER: [&str; 5] = [
+        "build",
+        "docs",
+        "node_modules",
+        "compile_commands.json",
+        "objdiff.json",
+    ];
+    fn walk(dir: &Path, depth: usize, out: &mut Vec<String>) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        for e in entries.flatten() {
+            let (path, name) = (e.path(), e.file_name());
+            let name = name.to_string_lossy();
+            if name.starts_with('.')
+                || name == "__pycache__"
+                || (depth == 0 && OTHER.contains(&&*name))
+            {
+                continue;
+            }
+            let Ok(m) = fs::metadata(&path) else { continue };
+            if m.is_dir() {
+                if depth < 20 {
+                    walk(&path, depth + 1, out);
+                }
+            } else {
+                out.push(stamp(&path, &m));
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(root, 0, &mut files);
+    files.sort_unstable();
+    let mut h = Sha1::new();
+    h.update(env!("CARGO_PKG_VERSION"));
+    for f in files {
+        h.update(f);
+        h.update([0]);
+    }
+    hex(&h.finalize())
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// A file's name, size and time.
+fn stamp(path: &Path, m: &fs::Metadata) -> String {
+    let time = m.modified().ok();
+    let time = time.and_then(|t| t.duration_since(UNIX_EPOCH).ok());
+    let time = time.map_or(0, |d| d.as_nanos());
+    format!("{} {} {time}", path.display(), m.len())
+}
+
+/// What is kept beside an ISO that `inputs` made.
+fn made_from(iso: &Path, inputs: &str) -> Option<String> {
+    Some(format!(
+        "{inputs}\n{}\n",
+        stamp(iso, &fs::metadata(iso).ok()?)
+    ))
+}
+
+/// True when the decomp folder has no ISO, or anything the build reads has changed since the
+/// editor built it.
+pub fn needs_build(game: &Game) -> bool {
+    let Some(root) = game.project_root().filter(|_| game.project()) else {
+        return false;
+    };
+    let iso = project_iso(root, game.release);
+    let kept = fs::read_to_string(iso.with_file_name(INPUTS)).ok();
+    kept.is_none() || kept != made_from(&iso, &inputs(root))
+}
+
 /// What a build job keeps of its output (used by the UI's log).
 pub const LOG_LINES: usize = 400;
 
 /// The config key holding the emulator's path.
 const KEY_DOLPHIN: &str = "dolphin";
+
+/// The config key for showing all of the emulator, not only the game's window.
+const KEY_WHOLE: &str = "whole_emulator";
 
 /// Windows process-creation flags for a detached emulator.
 #[cfg(windows)]
@@ -172,6 +258,8 @@ pub struct EmulatorState {
     pub configured: bool,
     /// Whether `path` is an existing file.
     pub exists: bool,
+    /// Whether Play shows all of it, not only the game's window.
+    pub whole: bool,
 }
 
 fn emulator_state_in(cfg: &Map<String, Value>, candidates: &[PathBuf]) -> EmulatorState {
@@ -180,6 +268,7 @@ fn emulator_state_in(cfg: &Map<String, Value>, candidates: &[PathBuf]) -> Emulat
         exists: path.as_ref().is_some_and(|p| p.is_file()),
         path,
         configured: cfg.get(KEY_DOLPHIN).is_some_and(truthy),
+        whole: cfg.get(KEY_WHOLE).is_some_and(truthy),
     }
 }
 
@@ -231,12 +320,26 @@ fn set_emulator_at(
     Ok(emulator_state_in(&cfg, candidates))
 }
 
+/// Sets whether Play shows all of the emulator. Saves config.json.
+pub fn set_whole_emulator(on: bool) -> Result<EmulatorState> {
+    let mut cfg = config::load_config();
+    if on {
+        cfg.insert(KEY_WHOLE.to_string(), Value::Bool(true));
+    } else {
+        cfg.remove(KEY_WHOLE);
+    }
+    config::save_config(&cfg)?;
+    Ok(emulator_state())
+}
+
 // -------------------------------------------------------------------- play --
 
 /// The emulator and the image or folder it will boot.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlayCommand {
     pub exe: PathBuf,
+    /// The arguments before the target.
+    pub args: Vec<&'static str>,
     pub target: PathBuf,
 }
 
@@ -256,7 +359,7 @@ pub fn play_target(game: &Game) -> Result<PathBuf> {
         };
         let iso = project_iso(root, game.release);
         if !iso.is_file() {
-            bail!("this decomp folder hasn't been built yet: press Build first");
+            bail!("this decomp folder hasn't been built yet: press Play or Build only");
         }
         return Ok(iso);
     }
@@ -300,17 +403,21 @@ fn play_command_in(
     let Some(exe) = emulator_in(cfg, candidates).filter(|p| p.is_file()) else {
         bail!("no Dolphin or Rio found: set its path on the Game page");
     };
-    Ok(PlayCommand {
-        exe,
-        target: play_target(game)?,
-    })
+    let target = play_target(game)?;
+    if !target.is_file() {
+        bail!("{} isn't there any more", target.display());
+    }
+    // -b shows the game's window only, and ends the program with it
+    let whole = cfg.get(KEY_WHOLE).is_some_and(truthy);
+    let args = if whole { vec!["-e"] } else { vec!["-b", "-e"] };
+    Ok(PlayCommand { exe, args, target })
 }
 
-/// Starts the emulator on `game` as a detached process and returns at once.
+/// Starts the emulator on `game` as a detached process, and waits a moment to see that it runs.
 pub fn play(game: &Game) -> Result<Started> {
     let cmd = play_command(game)?;
     let mut command = Command::new(&cmd.exe);
-    command.arg("-e").arg(&cmd.target);
+    command.args(&cmd.args).arg(&cmd.target);
     if let Some(dir) = cmd.exe.parent().filter(|d| !d.as_os_str().is_empty()) {
         command.current_dir(dir);
     }
@@ -323,9 +430,21 @@ pub fn play(game: &Game) -> Result<Started> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    let child = command
+    let mut child = command
         .spawn()
         .with_context(|| format!("starting {}", cmd.exe.display()))?;
+    // there may be no window to say so
+    let begun = Instant::now();
+    while begun.elapsed() < Duration::from_millis(1500) {
+        if let Some(status) = child.try_wait()? {
+            bail!(
+                "{} closed right after it started (code {}). Start it on its own to see why.",
+                cmd.exe.display(),
+                exit_code(&status)
+            );
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
     Ok(Started {
         pid: child.id(),
         emulator: cmd.exe,
@@ -394,7 +513,18 @@ fn exit_code(status: &ExitStatus) -> i32 {
 }
 
 /// Builds the decomp folder's ISO. `log` gets each line of output as it arrives.
-pub fn build_project(game: &Game, mut log: impl FnMut(&str)) -> Result<Built> {
+pub fn build_project(game: &Game, log: impl FnMut(&str)) -> Result<Built> {
+    // read before the build, so that an edit made during it asks for another one
+    let read = game.project_root().map(inputs).unwrap_or_default();
+    let built = run_build(game, log)?;
+    if let Some(kept) = made_from(&built.iso, &read) {
+        // without it, Play only builds once more
+        let _ = fs::write(built.iso.with_file_name(INPUTS), kept);
+    }
+    Ok(built)
+}
+
+fn run_build(game: &Game, mut log: impl FnMut(&str)) -> Result<Built> {
     if !game.project() {
         bail!("only a decomp folder can be built for now");
     }
@@ -539,7 +669,7 @@ mod tests {
         let base = temp_dir("boots");
         let g = project_game(&base.join("decomp"));
         let err = play_target(&g).unwrap_err().to_string();
-        assert!(err.contains("Build first"), "{err}");
+        assert!(err.contains("hasn't been built"), "{err}");
 
         // the newest of the two places a build can put it
         let [new, old] =
@@ -607,6 +737,7 @@ mod tests {
         let cfg = config::load_config_at(&cfg_path);
         assert_eq!(emulator_in(&cfg, &no_candidates), None);
         let disc = base.join("x.iso");
+        fs::write(&disc, b"GYQE01").unwrap();
         let err = play_command_in(&disc_game(&disc), &cfg, &no_candidates)
             .unwrap_err()
             .to_string();
@@ -625,6 +756,12 @@ mod tests {
         let cmd = play_command_in(&disc_game(&disc), &cfg, &no_candidates).unwrap();
         assert!(cmd.exe.ends_with("Project Rio.exe"));
         assert_eq!(cmd.target, disc);
+        assert_eq!(cmd.args, ["-b", "-e"]);
+        let mut whole = cfg.clone();
+        whole.insert(KEY_WHOLE.into(), Value::Bool(true));
+        let cmd = play_command_in(&disc_game(&disc), &whole, &no_candidates).unwrap();
+        assert_eq!(cmd.args, ["-e"]);
+        assert!(play_command_in(&disc_game(&base.join("no.iso")), &cfg, &no_candidates).is_err());
 
         let missing = base.join("nothing.exe");
         assert!(
@@ -682,6 +819,47 @@ mod tests {
             built.iso,
             g.project_root().unwrap().join("build/GYQE01/mssb.iso")
         );
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_build_is_needed_after_any_change() {
+        let Some(_py) = python_or_skip() else { return };
+        let base = temp_dir("needed");
+        let g = checkout(
+            &base,
+            "import pathlib, sys\nif pathlib.Path('src/bad.c').exists(): sys.exit(1)\n\
+             pathlib.Path('build/GYQE01').mkdir(parents=True, exist_ok=True)\n\
+             pathlib.Path('build/GYQE01/mssb.iso').write_bytes(b'x' * 8)\n",
+        );
+        let root = g.project_root().unwrap().to_path_buf();
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(root.join("src/a.c"), "a").unwrap();
+        let build = || build_project(&g, |_| {});
+        assert!(needs_build(&g));
+        build().unwrap();
+        assert!(!needs_build(&g));
+        // what isn't the build's doesn't count
+        fs::create_dir_all(root.join(".git")).unwrap();
+        fs::write(root.join(".git/index"), "x").unwrap();
+        assert!(!needs_build(&g));
+        // an edit, a new file, and a file that is gone
+        fs::write(root.join("src/a.c"), "ab").unwrap();
+        assert!(needs_build(&g));
+        build().unwrap();
+        fs::write(root.join("src/bad.c"), "").unwrap();
+        assert!(needs_build(&g));
+        // a failed build is still needed
+        assert!(build().is_err());
+        assert!(needs_build(&g));
+        fs::remove_file(root.join("src/bad.c")).unwrap();
+        fs::remove_file(root.join("src/a.c")).unwrap();
+        assert!(needs_build(&g));
+        build().unwrap();
+        assert!(!needs_build(&g));
+        // an ISO that something else wrote
+        fs::write(root.join("build/GYQE01/mssb.iso"), "other").unwrap();
+        assert!(needs_build(&g));
         let _ = fs::remove_dir_all(&base);
     }
 

@@ -81,6 +81,13 @@ pub fn get_one(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
         json!({ "path": shown.replace('\\', "/"), "there": p.is_file() })
     });
     let c_name = a.macro_name();
+    // the original's own C name, and where the folder loads it for the game itself
+    let copy_c_name = copy.map(|c| added::game_macro(c));
+    let copy_used_in: Vec<_> = copy_c_name
+        .iter()
+        .flat_map(|n| added::used_in(root, n))
+        .filter(|u| u.starts_with("src/") && !u.starts_with("src/debug/"))
+        .collect();
     Resp::json(&json!({
         "name": a.name,
         "c_name": c_name,
@@ -91,6 +98,8 @@ pub fn get_one(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
         "header": added::HEADER,
         "copy": copy,
         "copy_id": copy.and_then(|c| st.game_file(c)).map(|e| e.id),
+        "copy_c_name": copy_c_name,
+        "copy_used_in": copy_used_in,
         // the copy's pictures that aren't the game's: number and file
         "pictures": own,
         "files": added::files_of(root, &a.name).map_err(bad)?,

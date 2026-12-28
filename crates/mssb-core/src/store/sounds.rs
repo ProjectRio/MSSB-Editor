@@ -76,6 +76,21 @@ impl Store {
         Ok(soundedit::memory_left(&uses.collect::<Result<Vec<_>>>()?))
     }
 
+    /// How many bytes more the sounds of this group can take.
+    pub fn sound_room(&self, e: &Entry) -> Result<u64> {
+        let groups = self.sound_groups();
+        let here = groups.iter().position(|g| g.id == e.id);
+        let here = here.ok_or_else(|| anyhow!("entry {} has no sounds", e.id))?;
+        let (mut original, mut now) = (Vec::new(), Vec::new());
+        for g in groups {
+            let data = self.data(g)?;
+            let first = self.original(g)?;
+            original.push(soundedit::memory_use(first.as_deref().unwrap_or(&data))?);
+            now.push(soundedit::memory_use(&data)?);
+        }
+        Ok(soundedit::room(&original, &now, here))
+    }
+
     /// What every file with one of these samples becomes, or an error when the
     /// game would have no room for them. The game takes a sample from whichever
     /// group it loads first, so all of them change.

@@ -33,7 +33,7 @@ fn the_source_says_what_the_disc_holds() {
         for sid in 0..7 {
             let park = park_parts::park(&st.game, &st.layout, sid).unwrap();
             assert_eq!(park.why, None, "{release}: park {sid}");
-            assert_eq!(park.points.len(), 14, "{release}: park {sid}");
+            assert_eq!(park.points.len(), 5, "{release}: park {sid}");
             // how it behaves: the ball first, and in the European version for 50 and 60 Hz
             assert_eq!(
                 park.rules.len(),

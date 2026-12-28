@@ -94,10 +94,12 @@ own copy after a game is selected:
 
 ## Play
 
-**Play** (top right) starts the game in Dolphin or Project Rio. Both take `-e <game>`.
-Project Rio is a Dolphin fork. Play can start:
+**Play** (top right) starts the game in Dolphin or Project Rio. Project Rio
+is a Dolphin fork, and both take `-b -e <game>`. `-b` opens the game's window alone, and closing
+it ends the emulator. **Show the whole emulator** on the Emulator part of Game and settings
+leaves `-b` out. Play can start:
 
-- a decomp folder's built ISO,
+- a decomp folder's ISO, built first when anything changed,
 - a disc image as it is,
 - an extracted folder, through its `sys/main.dol`. Dolphin boots that as the whole
   extracted game, so edits to a folder can be tried without making an ISO.

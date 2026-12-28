@@ -6,11 +6,11 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import * as THREE from 'three'
-  import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
+  import type { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
   import { modelLoader } from './layers'
   import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js'
   import { urls, type BankInfo, type ModelInfo } from './api'
-  import { collisionMesh, disposeScene, dress, FlyCamera, isSky, nearPlane, type CollisionJson, type TagLegend } from './scene3d'
+  import { collisionMesh, disposeScene, dress, isSky, ViewCamera, VIEW_HELP, type CollisionJson, type TagLegend } from './scene3d'
 
   let { entry, models, banks = [], parts = [], variants = [], ownName = 'own colours', bank = $bindable(''), height = '65vh', pose = undefined, whole = false, overlay = undefined, props = [], animateProps = true, variant = $bindable(), section = $bindable(models[0]?.section ?? 0), clip = $bindable(''), playedBank = $bindable('') }: { entry: number; models: (Pick<ModelInfo, 'section' | 'meshes' | 'triangles'> & { title?: string })[]; banks?: BankInfo[]; parts?: string[]; variants?: { slot: number; name: string; entry?: number; model?: number }[]; ownName?: string; bank?: string; height?: string; pose?: number; whole?: boolean; overlay?: string; props?: SceneProp[]; animateProps?: boolean; variant?: number; section?: number; clip?: string; playedBank?: string } = $props()
   // banks that animate the shown model: a prop pack's banks each belong to one of its models
@@ -69,8 +69,9 @@
   let action: THREE.AnimationAction | null = null
   let grid: THREE.GridHelper
   let alive = true
-  let radius = 1                       // scene size, which sets the fly speed and the near plane
-  let flyCam: FlyCamera                // WASD and arrow keys, see scene3d.ts
+  let radius = 1                       // scene size, which sets the camera's speed and the near plane
+  let view: ViewCamera                 // the mouse and the keys, see scene3d.ts
+  let zoom = $state(1)
   const clock = new THREE.Clock()
 
   onMount(() => {
@@ -79,10 +80,8 @@
     scene = new THREE.Scene()
     scene.background = new THREE.Color(0x101216)
     camera = new THREE.PerspectiveCamera(45, 1, 0.1, 100000)
-    controls = new OrbitControls(camera, canvas)
-    controls.zoomToCursor = true
-    controls.zoomSpeed = 1.4
-    flyCam = new FlyCamera(canvas, camera, controls, () => radius)
+    view = new ViewCamera(canvas, camera, () => radius, () => [root, ...propRoots.values()], z => (zoom = z))
+    controls = view.controls
     // a soft ambient plus a headlight riding on the camera (lit materials only; see dress)
     scene.add(new THREE.AmbientLight(0xffffff, 1.6))
     const head = new THREE.DirectionalLight(0xffffff, 1.8); head.position.set(0.3, 0.6, 1); camera.add(head); scene.add(camera)
@@ -99,9 +98,7 @@
         seqApply(seqT)
       } else if (mixer && playing) { mixer.update(dt * speed); if (action) frame = Math.round(action.time * FPS) }
       if (animateProps) for (const g of propRoots.values()) for (const mx of (g.userData.mixers ?? []) as THREE.AnimationMixer[]) mx.update(dt)
-      flyCam.update(dt)
-      nearPlane(camera, controls, radius)
-      controls.update(); renderer.render(scene, camera); requestAnimationFrame(tick)
+      view.update(dt); renderer.render(scene, camera); requestAnimationFrame(tick)
     }
     tick()
     return () => {
@@ -162,7 +159,7 @@
       if (mixer && seqOn && seq.length) seqApply(seqT)
       else if (mixer) play(clip)
       reset()
-      msg = `${Math.round(tris).toLocaleString()} triangles` + (g.animations.length ? ` · ${g.animations.length} animations` : '') + ' · drag to orbit, wheel to zoom, right-drag to pan · W/A/S/D flies (Q/E down/up), arrow keys turn, shift faster'
+      msg = `${Math.round(tris).toLocaleString()} triangles` + (g.animations.length ? ` · ${g.animations.length} animations` : '')
     }, undefined, err => { if (my === loads) msg = 'could not load model: ' + err })
   }
 
@@ -273,9 +270,9 @@
     const r = Math.max(size.x, size.y, size.z, 1)
     grid.position.y = box.min.y; grid.scale.setScalar(r / 500)
     radius = r
-    camera.position.set(c.x + r * 1.1, c.y + r * 0.35, c.z + r * 1.4); camera.near = r / 5000; camera.far = r * 50; camera.updateProjectionMatrix()
+    camera.near = r / 5000; camera.far = r * 50; camera.updateProjectionMatrix()
     controls.minDistance = r / 20000; controls.maxDistance = r * 20
-    controls.target.copy(c); controls.update()
+    view.place(new THREE.Vector3(c.x + r * 1.1, c.y + r * 0.35, c.z + r * 1.4), c)
   }
   const duration = $derived(clips.find(x => x.name === clip)?.duration ?? 0)
   // the whole-scene routes only do glb and dae, so obj is not offered there
@@ -372,7 +369,11 @@
     </div>
   {/if}
 {/if}
-<canvas bind:this={canvas} style="height:{height}"></canvas>
+<div class="view" style="height:{height}">
+  <canvas bind:this={canvas}></canvas>
+  {#if zoom > 1.01}<button class="chip zoom" onclick={() => view.zoom(1)} title="Shift + scroll zooms">Zoom {zoom.toFixed(1)}× · back to 1×</button>{/if}
+</div>
+<p class="dim small help">{VIEW_HELP}</p>
 
 <style>
   .tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }  /* not .bar: app.css uses that for progress bars */
@@ -387,5 +388,8 @@
   .mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
   .legend { display: inline-flex; gap: 10px; flex-wrap: wrap; font-size: 11px; color: var(--dim); }
   .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
-  canvas { width: 100%; height: 65vh; min-height: 320px; display: block; border: 1px solid var(--line); border-radius: 6px; background: #101216; }
+  .view { position: relative; min-height: 320px; }
+  .zoom { position: absolute; right: 10px; bottom: 8px; }
+  .help { margin: 6px 0 0; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; outline: none; border: 1px solid var(--line); border-radius: 6px; background: #101216; }
 </style>

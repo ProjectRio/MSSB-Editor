@@ -132,7 +132,7 @@
     if (p) extractDisc(p)
   }
   // a new decomp folder: open it, and extract the disc into it
-  let starting = $state(false)
+  let starting = $state(router.tab === 'start')   // Add… on a page leads here
   async function started(folder: string, rel: string | null, disc: string) {
     path = folder
     // this page stays while the game opens only when it is the settings page
@@ -159,6 +159,10 @@
   async function setEmu(p: string) {
     emuMsg = ''
     try { emu = await api.setEmulator(p); emuPath = emu.path ?? '' } catch (e: any) { emuMsg = e.message }
+  }
+  async function setWhole(on: boolean) {
+    emuMsg = ''
+    try { emu = await api.setWholeEmulator(on) } catch (e: any) { emuMsg = e.message }
   }
   async function pickEmu() {
     const n = native()
@@ -293,7 +297,7 @@
         <p class="dim small path">It goes to {g.default_dump}</p>
       {/if}
       {@render copying('Done.')}
-      {#if g.indexed}<div class="row gap"><a class="btn" href={to('home')}>Browse the game</a></div>{/if}
+      {#if g.indexed}<div class="row gap"><a class="btn" href={to('files')}>Browse the game</a></div>{/if}
 
       <details>
         <summary>More about this game</summary>
@@ -388,7 +392,7 @@
   {#if tab === 'emulator'}
   <div class="card">
     <h2 style="margin:0 0 6px">Emulator</h2>
-    <p class="dim" style="margin:0 0 8px">Play (top right) starts the game in this emulator: {g?.project ? "the decomp folder's built ISO" : g?.layout === 'iso' ? (g.writable ? 'the disc image, or its extracted folder once you changed something there' : 'the disc image') : 'the extracted folder, through sys/main.dol'}.</p>
+    <p class="dim" style="margin:0 0 8px">Play (top right) starts the game in this emulator: {g?.project ? "the decomp folder's ISO, built first when anything changed" : g?.layout === 'iso' ? (g.writable ? 'the disc image, or its extracted folder once you changed something there' : 'the disc image') : 'the extracted folder, through sys/main.dol'}.</p>
     {#if emu?.exists}
       <div class="ok">{emu.configured ? 'Using' : 'Found'} {emu.path}</div>
     {:else}
@@ -400,6 +404,7 @@
       <button class="primary" onclick={() => setEmu(emuPath)}>Use</button>
       {#if emu?.configured}<button onclick={() => setEmu('')} title="forget it and look in the usual places">Reset</button>{/if}
     </div>
+    <label style="display:block;margin-top:10px"><input type="checkbox" checked={emu?.whole ?? false} disabled={!emu} onchange={e => setWhole(e.currentTarget.checked)}> Show the whole emulator, with its menus and game list. Otherwise only the game's window opens, and closing it ends the emulator.</label>
     {#if emuMsg}<div class="warn" style="margin-top:6px">{emuMsg}</div>{/if}
   </div>
 

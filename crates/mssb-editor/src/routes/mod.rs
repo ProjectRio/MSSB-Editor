@@ -44,6 +44,7 @@ const ROUTES: &[(&str, &str, Handler)] = &[
     ("POST", "/api/emulator", play::post_emulator),
     ("POST", "/api/play", play::post_play),
     ("POST", "/api/build", play::post_build),
+    ("GET", "/api/build/needed", play::get_build_needed),
     ("POST", "/api/iso", play::post_iso),
     ("POST", "/api/decomp/extract", play::post_extract),
     ("GET", "/api/mod/tools", newmod::get_tools),
@@ -151,6 +152,11 @@ const ROUTES: &[(&str, &str, Handler)] = &[
         "POST",
         "/api/entry/{id}/song/{n}/import",
         songs::post_import,
+    ),
+    (
+        "POST",
+        "/api/entry/{id}/song/{n}/restore",
+        songs::post_restore,
     ),
     (
         "GET",

@@ -156,11 +156,16 @@ pub fn post_restore(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
         super::music::restore_track(ctx, st, &track)?;
         return Resp::json(&json!({ "ok": true }));
     }
-    // the copies that were changed along with it go back along with it
+    restore_all(ctx, st, id)?;
+    Resp::json(&json!({ "ok": true }))
+}
+
+/// Puts a file's original back, and those of the copies that were changed along with it.
+pub(super) fn restore_all(ctx: &Ctx, st: &mut Store, id: u64) -> anyhow::Result<()> {
     let what = What::file("Restore", st, id);
     let changes = change::restoring(st, id)?;
     change_all(ctx, st, changes, what)?;
-    Resp::json(&json!({ "ok": true }))
+    Ok(())
 }
 
 #[derive(Deserialize)]

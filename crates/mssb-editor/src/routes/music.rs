@@ -4,11 +4,14 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use mssb_core::formats::SfxInfo;
 use mssb_core::music;
+use mssb_core::soundnames;
 use mssb_core::store::Store;
 use serde_json::{json, Map, Value};
 
 use super::arg;
+use super::sounds::is_demo;
 use crate::ctx::Ctx;
 use crate::http::{ApiError, ApiResult, Field, Params, Req, Resp};
 use crate::undo::{self, Part, What};
@@ -65,7 +68,68 @@ pub fn get_music(ctx: &Ctx, _req: &Req, _p: &Params) -> ApiResult {
     );
     out.insert("tracks".into(), tracks);
     out.insert("backends".into(), json!(music::backends().backends));
+    out.insert("loops".into(), json!(loops(st)?));
+    out.insert("songs".into(), json!(songs(st)?));
     Resp::json(&Value::Object(out))
+}
+
+/// The music that the game plays as a sound effect. A demo numbers its effects differently.
+fn loops(st: &Store) -> anyhow::Result<Vec<Value>> {
+    let mut out = Vec::new();
+    if is_demo(st) {
+        return Ok(out);
+    }
+    for &(symbol, label, plays) in music::tracks::LOOPS {
+        for e in st.zzzz_entries().into_iter().filter(|e| e.kind == "musyx") {
+            let fi = st.info(e)?;
+            let mine = |f: &&SfxInfo| soundnames::effect(f.id).is_some_and(|x| x.symbol == symbol);
+            let Some(f) = fi.sfx.iter().find(mine) else {
+                continue;
+            };
+            // left and right are two samples next to each other
+            let Some(&n) = f.streams.iter().min() else {
+                continue;
+            };
+            let Some(a) = fi.audio.get(n) else { continue };
+            let channels = f.streams.len().min(2);
+            let taken = a.samples.div_ceil(14) as u64 * 8 * channels as u64;
+            out.push(json!({
+                "id": f.id, "label": label, "plays": plays, "entry": e.id, "sample": n,
+                "stereo": channels == 2, "seconds": a.seconds, "rate": a.rate,
+                "modified": st.changed_samples(e)?.contains(&n),
+                "room": taken + st.sound_room(e)?,
+            }));
+            break;
+        }
+    }
+    Ok(out)
+}
+
+/// The songs that the game plays from notes, with the ones a mod adds.
+fn songs(st: &Store) -> anyhow::Result<Vec<Value>> {
+    let mut out = Vec::new();
+    for e in st.entries.iter().filter(|e| e.kind == "songs") {
+        let (fi, names) = (st.info(e)?, st.song_names(e));
+        let added = st.added.get(&e.id).map(|a| a.name.clone());
+        let practice = st.paths.get(&e.id).is_some_and(|p| p.contains("practice"));
+        let changed = match added {
+            Some(_) => Vec::new(),
+            None => st.changed_songs(e)?,
+        };
+        for (n, s) in fi.songs.iter().enumerate() {
+            let label = match (&added, names.get(n)) {
+                (Some(name), _) => name.clone(),
+                (None, Some(name)) if practice => format!("{name}, in practice"),
+                (None, Some(name)) => name.to_string(),
+                (None, None) => format!("Song {}", n + 1),
+            };
+            out.push(json!({
+                "entry": e.id, "n": n, "label": label, "seconds": s.seconds,
+                "added": added.is_some(), "modified": changed.contains(&n),
+            }));
+        }
+    }
+    Ok(out)
 }
 
 /// A true or false field of a track's row.

@@ -256,6 +256,28 @@ impl Store {
         Ok((data, made.notes))
     }
 
+    /// The songs of a file that aren't the original's any more.
+    pub fn changed_songs(&self, e: &Entry) -> Result<Vec<usize>> {
+        let Some(original) = self.original(e)? else {
+            return Ok(Vec::new());
+        };
+        let place = |s: Song| Song { offset: 0, ..s };
+        let was = song::parse_songs(&original)?.into_iter().map(place);
+        let now = song::parse_songs(&self.data(e)?)?.into_iter().map(place);
+        let pairs = was.zip(now).enumerate();
+        Ok(pairs.filter(|(_, (a, b))| a != b).map(|(n, _)| n).collect())
+    }
+
+    /// The entry's file with the game's own song `n` again, or `None` when it is then the
+    /// original file.
+    pub fn with_original_song(&self, e: &Entry, n: usize) -> Result<Option<Vec<u8>>> {
+        if self.changed_songs(e)?.iter().all(|&c| c == n) {
+            return Ok(None);
+        }
+        let song = self.original_song(e, n)?;
+        songmake::with_song(&self.data(e)?, n, &song).map(Some)
+    }
+
     /// The entry's file with the imported song in place of song `n`.
     pub fn with_imported_song(
         &self,

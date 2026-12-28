@@ -81,8 +81,15 @@ fn change(
     let parts = parts_of(st, keys)?;
     let before = undo::look(st, parts);
     let result = f();
+    // the fielders are the same ones in every park
+    let fielders = |k: &String| k.starts_with("fielders");
+    let what = match kinds.iter().all(fielders) {
+        true if what.starts_with("Restore") => What::new("Restore", "the fielders of all stadiums"),
+        true => What::new("Move", "the fielders of all stadiums"),
+        false => What::new(what, stadiums::NAMES[sid]),
+    };
     // also after a failure: what was written until then can be taken back
-    undo::done(ctx, st, What::new(what, stadiums::NAMES[sid]), before);
+    undo::done(ctx, st, what, before);
     result
 }
 

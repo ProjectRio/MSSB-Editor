@@ -3,6 +3,7 @@
   import { app } from './state.svelte'
   import { to } from './router.svelte'
   import { isDebug, isObject, isUnused } from './places'
+  import AddButton from './AddButton.svelte'
   import Thumb from './Thumb.svelte'
 
   let filter = $state('')
@@ -25,6 +26,7 @@
     <div class="row">
       <input type="search" placeholder="Filter objects…" bind:value={filter}>
       <label><input type="checkbox" bind:checked={showUnused}> Show unused and debug</label>
+      <AddButton kind="objects" />
     </div>
   </div>
   <p class="dim small">{list.length} {list.length === 1 ? 'object' : 'objects'}</p>

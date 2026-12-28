@@ -8,7 +8,7 @@
   import { register } from './unsaved.svelte'
   import { modesOf, type Action, type ListGroup, type Row } from './parts'
   import { bend, direction, fenceAt, slotFence } from './fence'
-  import type { TagLegend } from './scene3d'
+  import { VIEW_HELP, type TagLegend } from './scene3d'
   import ActionBar from './ActionBar.svelte'
   import Inspector from './Inspector.svelte'
   import PartList from './PartList.svelte'
@@ -39,6 +39,7 @@
   let rules = $state<Record<string, Record<string, number>>>({})   // each set of rules as it is on this page
   let selected = $state<string | null>(null)
   let layout = $state('')
+  let situation = $state('fielders')   // when the fielders stand where they are shown
   let hidden = $state<Record<string, boolean>>({})
   let layers = $state<Layers>({ field: true, ground: false, foul: false, scenery: true, points: false })
   let animate = $state(true)
@@ -102,13 +103,24 @@
     })
   })
 
-  const kinds = $derived(park.kinds.filter(k => !k.layout || k.layout === layout))
+  const kinds = $derived(park.kinds.filter(k => (!k.layout || k.layout === layout) && (!k.situation || k.situation === situation)))
+  const stands = $derived(kinds.filter(k => !k.situation))      // what belongs to this park
+  /** Shows the fielders of another situation, with the same one selected when it is there too. */
+  function showSituation(id: string) {
+    const name = kind?.situation ? kind.names[place] : null
+    situation = id
+    if (name === null) return
+    const n = park.kinds.find(k => k.id === id)?.names.indexOf(name) ?? -1
+    selected = n < 0 ? null : `${id}:${n}`
+  }
   const editable = $derived<Can>(park.kinds[0]?.edit ?? park.rules[0]?.edit ?? YES)
   const kindOf = (id: string) => park.kinds.find(k => id.startsWith(k.id + ':'))
   function find(id: string): Item | undefined { const k = kindOf(id); return k && drafts[k.id]?.find(i => i.id === id) }
   const item = $derived(selected ? find(selected) : undefined)
   const kind = $derived(selected ? kindOf(selected) : undefined)
   const place = $derived(kind && item ? drafts[kind.id].findIndex(i => i.id === item.id) : -1)
+
+  const held = $derived(kind?.held.find(h => h[0] === place)?.[1])   // why the selected one can't be moved
 
   const same = (a: number[], b: number[]) => a.every((v, i) => v === b[i])
   const areaOf = (i: Item) => i.area.map(([x, z]) => [x + i.pos[0] - i.areaAt[0], z + i.pos[2] - i.areaAt[2]])
@@ -125,6 +137,7 @@
 
   const fieldOf = (k: ParkKind) => k.fields.find(f => !f.layout || f.layout === layout)
   function nameOf(k: ParkKind, i: Item, n: number): string {
+    if (k.situation) return k.names[n]
     if (k.names.length) return `${k.name} ${k.names[n]}`
     const f = fieldOf(k), what = f?.options.find(o => o[0] === i.fields[f.id])?.[1]
     return what ? `${n + 1}. ${what}` : `${k.name} ${n + 1}`
@@ -224,7 +237,7 @@
     const f = here
     if (!f || !f.points.some((_, i) => bent.points[i].out)) return []
     const was = fenceAt(f, STILL(f)), now = fenceAt(f, bent.points)
-    return kinds.flatMap(k => (drafts[k.id] ?? []).flatMap((i, n) => {
+    return stands.flatMap(k => (drafts[k.id] ?? []).flatMap((i, n) => {
       const a = direction(i.pos[0], i.pos[2]), r = Math.hypot(i.pos[0], i.pos[2])
       const [then, today] = [was(a).far, now(a).far]
       const out = r > 1 && r < then && r > today - 1, into = r >= then && r < today + 1
@@ -237,7 +250,7 @@
     const f = here, own = f && slotFence(f)
     if (!f || !own || bent.stamp !== f.stamp) return []
     const now = fenceAt(f, bent.points)
-    return kinds.flatMap(k => (drafts[k.id] ?? []).flatMap((i, n) => {
+    return stands.flatMap(k => (drafts[k.id] ?? []).flatMap((i, n) => {
       const [x, , z] = i.pos, a = direction(x, z), r = Math.hypot(x, z)
       const was = own(a), is = now(a).far
       if (r < 1) return []
@@ -317,7 +330,7 @@
   }
   const items = $derived<SceneItem[]>(kinds.filter(k => !hidden[k.id]).flatMap(k => (drafts[k.id] ?? []).map((i, n) => ({
     id: i.id, urls: modelsOf(k, i, n).map(p => glb(p.file, p.m)), pos: [...i.pos], rot: i.rot, scale: i.scale.map(s => s * k.size),
-    area: areaOf(i), areaBad: !!areaProblem(i), aims: aimsOf(k, i),
+    area: areaOf(i), areaBad: !!areaProblem(i), aims: aimsOf(k, i), person: k.situation ? k.names[n] : undefined,
   }))))
 
   function select(id: string | null, fromList = false) {
@@ -374,12 +387,12 @@
     if (k.id === 'star-panels' && v === 5) i.pos[1] = 0.02
   }
 
-  const adds = $derived<Action[]>(kinds.map(k => ({ id: 'add-' + k.id, label: `Add ${k.name}`, can: canAdd(k), run: () => add(k) })))
+  const adds = $derived<Action[]>(stands.map(k => ({ id: 'add-' + k.id, label: `Add ${k.name}`, can: canAdd(k), run: () => add(k) })))
   const actions = $derived.by<Action[]>(() => {
     const k = kind, i = item, walls = onFence(selected)
     const pick = no(walls ? 'A park has one fence. It can be moved, raised and changed.' : 'Select one first, in the list or in the park.')
     const model = k && i ? modelsOf(k, i, place)[0] : undefined
-    const back = k ? [k] : park.kinds.filter(differs)
+    const back = k ? [k] : park.kinds.filter(x => !x.situation && differs(x))
     const sets = k || walls ? [] : parkRules.filter(s => s.changed)
     if (walls) back.length = 0
     const line = fence?.changed && (walls || !k)
@@ -404,10 +417,11 @@
     if (!k || !i) return ruleRows(parkRules)
     const num = (id: string, label: string, value: number, can: Can, set: (v: number) => void, more = {}): Row =>
       ({ kind: 'number', id, label, value, can: k.edit.ok ? can : k.edit, set, unit: 'm', min: -LIMIT, max: LIMIT, ...more })
+    const move = held ? no(held) : YES
     const out: Row[] = k.fields.filter(f => !f.layout || f.layout === layout).map(f =>
       ({ kind: 'choice', id: f.id, label: f.label, value: i.fields[f.id], options: f.options, can: k.edit, set: v => setField(k, i, f.id, v) }))
-    out.push(num('x', 'Right of home', i.pos[0], YES, v => (i.pos[0] = v)))
-    out.push(num('z', 'Out from home', 0 - i.pos[2], YES, v => (i.pos[2] = 0 - v)))
+    out.push(num('x', 'Right of home', i.pos[0], move, v => (i.pos[0] = v)))
+    out.push(num('z', 'Out from home', 0 - i.pos[2], move, v => (i.pos[2] = 0 - v)))
     out.push(num('y', 'Height', i.pos[1], k.height, v => (i.pos[1] = v)))
     if (k.turn.ok) out.push(num('rot', 'Turn', i.rot, YES, v => (i.rot = v), { unit: '°', step: 5, min: -3600, max: 3600 }))
     if (k.scale.ok) ['Size, across', 'Size, up', 'Size, deep'].forEach((label, n) =>
@@ -479,7 +493,7 @@
     ['scenery', 'Scenery', 'Props that always stand in one place: boats, waves, signs'],
     ['ground', 'Walls and ground', 'What a ball hits, coloured by what it is'],
     ['foul', 'Foul ground', "What the park marks as foul. It can't be changed here, because the game calls most fouls from where the ball is"],
-    ['points', 'Bases and fielders', 'The bases, the mound and where the fielders start'],
+    ['points', 'Bases', "The bases and the mound, which can't be moved"],
   ]
   const shownLegend = $derived(legend.filter(l => l.tag & 0x80 ? layers.foul : layers.ground))
 </script>
@@ -489,6 +503,9 @@
   <span class="sep"></span>
   <label><input type="checkbox" bind:checked={animate}> Animated</label>
   <label title="a soft light and a headlight on the camera; off shows the game's own shading alone"><input type="checkbox" bind:checked={lit}> Lighting</label>
+  {#if park.situations.length}
+    <label title="Where the fielders stand depends on what is going on">Fielders <select value={situation} onchange={e => showSituation(e.currentTarget.value)}>{#each park.situations as [id, name]}<option value={id}>{name}</option>{/each}</select></label>
+  {/if}
   {#if park.layouts.length}
     <label>Set for <select bind:value={layout}>{#each park.layouts as [id, name]}<option value={id}>{name}</option>{/each}</select></label>
   {/if}
@@ -503,13 +520,13 @@
   <div class="middle">
     <ParkScene bind:this={view} bind:legend bind:names {entry} {items} {scenery} points={park.points} {layers} {selected} {animate} {lit}
       fence={sceneFence} onfence={drag}
-      mode={onFence(selected) ? (here?.edit.ok ? 'move' : null) : kind?.edit.ok ? mode : null} height={!!kind?.height.ok} turn={!!kind?.turn.ok}
+      mode={onFence(selected) ? (here?.edit.ok ? 'move' : null) : kind?.edit.ok && !held ? mode : null} height={!!kind?.height.ok} turn={!!kind?.turn.ok}
       onselect={id => select(id)} onkey={key}
       onmove={(id, pos, rot) => { const i = find(id); if (i) { i.pos = pos; i.rot = rot } }}
       oncorner={(id, n, at) => { const i = find(id); if (i) setCorner(i, n, at) }} />
     <div class="over">
       {#if item && kind}
-        {#if kind.edit.ok}
+        {#if kind.edit.ok && !held}
           <button class="chip" class:on={mode === 'move'} onclick={() => (mode = 'move')}>Move</button>
           {#if kind.turn.ok}<button class="chip" class:on={mode === 'turn'} onclick={() => (mode = 'turn')}>Turn</button>{/if}
           {#if item.area.length}<button class="chip" class:on={mode === 'area'} onclick={() => (mode = 'area')}>Area</button>{/if}
@@ -526,7 +543,8 @@
   <div class="side">
     {#if kind && item}
       <Inspector title={kind.names.length ? nameOf(kind, item, place) : `${kind.name} ${place + 1}`} help={kind.help} {rows} />
-      {#if !kind.height.ok}<p class="dim small">{kind.height.why}</p>{/if}
+      {#if held}<p class="dim small">{held}</p>
+      {:else if !kind.height.ok}<p class="dim small">{kind.height.why}</p>{/if}
     {:else if here && selected && onFence(selected)}
       <Inspector title={fenceName(here, selected)} help={fenceHelp} rows={fenceRows} />
       {#if !here.edit.ok}<p class="small">{here.edit.why}</p>{/if}
@@ -536,7 +554,7 @@
       {#if rows.length}
         <Inspector title="The park" {rows}><a class="small" href={to('values', parkRules[0].tables[0])}>Compare the ball in all stadiums</a></Inspector>
       {/if}
-      <p class="dim small">Drag to turn the view, right-drag to shift it, wheel to zoom. W, A, S, D fly, Q and E go down and up.</p>
+      <p class="dim small">{VIEW_HELP}</p>
     {/if}
   </div>
 </div></div>

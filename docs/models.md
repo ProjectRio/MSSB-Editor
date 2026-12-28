@@ -104,7 +104,7 @@ in the record's TLUT format. CMPR uses a small DXT1 encoder with 1-bit alpha. Wr
 are capped at the room the table reserves for that record.
 
 The whole entry then goes through the usual replace path (recompress, repoint,
-backup), so *Restore original* undoes it.
+backup), so *Restore* undoes it.
 
 **Any size.** Ticking "keep the PNG's size" on the Textures tab (or `resize=1` on the
 replace route) gives the texture the image's own dimensions instead of resampling it.

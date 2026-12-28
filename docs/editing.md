@@ -31,8 +31,8 @@ Some kinds of file have their own import. It takes a standard file and converts 
 | Textures and pictures | PNG: **Replace with PNG…**, or `replace-texture` | [models.md](models.md#replacing-a-texture) |
 | Collision (a stadium's walls and ground) | glTF (`.glb`): **Replace walls and ground…**, or `replace-collision` | [models.md](models.md#replacing-walls-and-ground) |
 | Sounds and voices | WAV, MP3, FLAC and others: **Replace…** on the Sounds page | [audio.md](audio.md#replacing-sounds-and-voices) |
-| Music | WAV, MP3, FLAC and others: the Music page | [audio.md](audio.md#replacing-streamed-music) |
-| Sequenced songs | MIDI: **Import MIDI** | [audio.md](audio.md#changing-sequenced-songs-with-midi) |
+| Music | WAV, MP3, FLAC and others: **Replace…** on the Music page | [audio.md](audio.md#replacing-streamed-music) |
+| Songs made of notes | MIDI: **Replace…** on the Music page | [audio.md](audio.md#changing-sequenced-songs-with-midi) |
 | Text strings | the Text tab | [formats.md](formats.md#text-strings) |
 | Game values | the values pages | [game-values.md](game-values.md) |
 
@@ -43,7 +43,7 @@ copies are identical, replacing or restoring one changes both.
 
 Each change keeps the original. The Changes page lists every change, each with its own
 **Restore** button, and **Restore everything**, which asks for a confirmation first. A file's
-page has **Restore original**.
+page has **Restore**.
 
 A restore puts back the bytes and descriptors that the first edit saved, byte for byte. From
 the command line, `restore-entry ENTRY` restores one entry, and `restore-character TARGET`

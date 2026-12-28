@@ -6,8 +6,8 @@
   import Thumb from './Thumb.svelte'
 
   export interface Pick { id: number; name: string; note?: string; model?: Shot; tex?: number | null; why?: string }
-  let { title, items, about, onpick, onclose }: {
-    title: string; items: Pick[]
+  let { title, items, about, action = 'Replace', onpick, onclose }: {
+    title: string; items: Pick[]; action?: string
     about: Snippet<[Pick | null]>                     // below the pictures; gets the one that is picked
     onpick: (p: Pick) => Promise<void>; onclose: () => void
   } = $props()
@@ -46,7 +46,7 @@
     <div class="about small">{@render about(one)}</div>
     {#if error}<p class="warn small">{error}</p>{/if}
     <div class="buttons">
-      <button class="primary" onclick={go} disabled={!one || busy}>{busy ? 'Copying…' : 'Replace'}</button>
+      <button class="primary" onclick={go} disabled={!one || busy}>{busy ? 'Copying…' : action}</button>
       <button onclick={onclose} disabled={busy}>Cancel</button>
     </div>
   </div>

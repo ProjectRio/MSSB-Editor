@@ -92,7 +92,7 @@
       <code class="dim" style="font-size:11px">{d.dolphin_names[cur.n]}.png</code>
       {#if canReplace}
         <label class="btn">Replace with PNG… <input type="file" accept="image/png,.png" hidden disabled={busy} onchange={e => { const el = e.target as HTMLInputElement; replace(cur.n, el.files?.[0] ?? null); el.value = '' }}></label>
-        {#if own.includes(cur.n)}<button class="danger" disabled={busy} onclick={() => restore(cur.n)}>Restore original</button>{/if}
+        {#if own.includes(cur.n)}<button class="danger" disabled={busy} onclick={() => restore(cur.n)}>Restore</button>{/if}
       {/if}
     </div>
     {#if note}<div class="small {note.bad ? 'warn' : note.text === 'encoding…' ? 'dim' : 'ok'}" style="margin-top:6px" title={note.detail ?? ''}>{note.text}</div>{/if}
