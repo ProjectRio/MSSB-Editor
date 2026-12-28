@@ -62,21 +62,23 @@ const KINDS: [Kind; 9] = [
     Kind {
         id: "name",
         label: "Name",
-        help: "On the character select screen and in minigames.",
+        help:
+            "Where you choose players, and in minigames. The game gives it its colour, so only the \
+               shape counts: draw it in white on nothing.",
         by: By::Slot,
         sets: &[(GLYPHS, 0x82)],
     },
     Kind {
         id: "front",
         label: "Face from the front",
-        help: "In matches, minigames and the team screens.",
+        help: "On the field and in the line-up when you form a team, and in minigames.",
         by: By::Slot,
         sets: &[(GLYPHS, 0x83)],
     },
     Kind {
         id: "side",
         label: "Face from the side",
-        help: "On the select screens and in practice.",
+        help: "In the rows of characters to choose from, and in practice.",
         by: By::Slot,
         sets: &[
             ("tex/help_text_pages.dat", 0x19),
@@ -93,7 +95,7 @@ const KINDS: [Kind; 9] = [
     Kind {
         id: "captain",
         label: "Captain picture",
-        help: "On the captain select screen.",
+        help: "Faint, behind the captain, where you choose the teams.",
         by: By::List(&CAPTAINS),
         sets: &[(PANORAMAS, 3)],
     },
@@ -342,6 +344,9 @@ pub struct Replaced {
 }
 
 /// The files with this picture replaced in every place, at the size it has.
+///
+/// The names are in a file that the game keeps below its code, which moves when that file grows
+/// (`resident.rs`). All names have one palette there, so a new name keeps to that.
 pub fn replace(st: &Store, cid: usize, slot: usize, id: &str, png: &[u8]) -> Result<Replaced> {
     let picture = one(st, cid, slot, id)?;
     let mut files = Vec::new();
@@ -349,8 +354,15 @@ pub fn replace(st: &Store, cid: usize, slot: usize, id: &str, png: &[u8]) -> Res
     for p in &picture.places {
         let e = st.by_id(p.entry).context("the file is gone")?;
         let (data, info) = (st.data(e)?, st.info(e)?);
-        let (new, made) = texedit::replace_texture(&data, &info, p.n as i64, png, false)?;
-        source = made.source_size;
+        let new = if picture.id == "name" {
+            let (new, size) = texedit::replace_in_palette(&data, &info, p.n, png)?;
+            source = size;
+            new
+        } else {
+            let (new, made) = texedit::replace_texture(&data, &info, p.n as i64, png, false)?;
+            source = made.source_size;
+            new
+        };
         files.push((p.entry, new));
     }
     Ok(Replaced {
@@ -386,13 +398,7 @@ fn back(st: &Store, pictures: &[Picture]) -> Result<BTreeMap<u64, Change>> {
     }
     let mut out = BTreeMap::new();
     for (id, which) in by {
-        let e = st.by_id(id).context("the file is gone")?;
-        // a file that is as on the disc has nothing to put back
-        match st.restored_textures(e, &which)? {
-            Some(Change::Write(new)) => out.extend(change::replacing(st, &[(id, new.to_vec())])?),
-            Some(Change::Restore) => out.extend(change::restoring(st, id)?),
-            None => {}
-        }
+        out.extend(change::restoring_textures(st, id, &which)?);
     }
     Ok(out)
 }

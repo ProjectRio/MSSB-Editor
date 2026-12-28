@@ -32,6 +32,5 @@ without breaking the game. Delete depends on what is selected:
 
 ## Pages that don't follow these rules yet
 
-- **Characters:** the pictures of the menus, such as the name on the select screen and the
-  portraits, are on **Pictures**.
+- **Characters:** the six captains' artwork of Challenge mode is on **Pictures**.
 - **Objects, Pictures, Sounds and Text:** they have lists, and a thing opens its file's page.

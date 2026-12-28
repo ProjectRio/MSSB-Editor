@@ -479,11 +479,13 @@ pub fn post_restore_texture(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
     let mut w = ctx.write();
     let st = w.as_mut().ok_or_else(|| no_game(ctx))?;
     let id = id_of(st, p.str("id"))?;
-    let Some(data) = st.with_original_texture(entry(st, p.str("id"))?, n)? else {
+    let changes = change::restoring_textures(st, id, &[n])?;
+    if changes.is_empty() {
         return Err(ApiError::bad("this file is as in the original game"));
-    };
-    let r = replace_all(ctx, st, id, &data, &format!("Restore texture {n} in"))?;
-    Resp::json(&serde_json::to_value(r)?)
+    }
+    let what = What::file(format!("Restore texture {n} in"), st, id);
+    change_all(ctx, st, changes, what)?;
+    Resp::json(&json!({ "ok": true }))
 }
 
 #[cfg(test)]

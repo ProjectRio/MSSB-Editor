@@ -282,7 +282,7 @@ export const api = {
   replaceTexture: (id: number, n: number, fd: FormData, resize = false) =>
     j<ReplaceResult & { texture: ReplacedTexture }>(`/api/entry/${id}/tex/${n}/replace${resize ? '?resize=1' : ''}`, { method: 'POST', body: fd }),
   changedTextures: (id: number) => j<{ changed: number[] }>(`/api/entry/${id}/textures/changed`),
-  restoreTexture: (id: number, n: number) => j<ReplaceResult>(`/api/entry/${id}/tex/${n}/restore`, { method: 'POST' }),
+  restoreTexture: (id: number, n: number) => j<{ ok: boolean }>(`/api/entry/${id}/tex/${n}/restore`, { method: 'POST' }),
   modelReplace: (id: number, sec: number) => j<{ why: string | null; stadium: boolean; skeleton: boolean; shapes: boolean }>(`/api/entry/${id}/model/${sec}/replace`),
   songPlan: (id: number, n: number, fd: FormData) => j<SongPlan>(`/api/entry/${id}/song/${n}/plan`, { method: 'POST', body: fd }),
   songImport: (id: number, n: number, fd: FormData) => j<ReplaceResult & { song: { notes: string[] } }>(`/api/entry/${id}/song/${n}/import`, { method: 'POST', body: fd }),

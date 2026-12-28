@@ -25,8 +25,11 @@ sounds, text and numbers of the game can all be changed. What it leaves out is u
 - [ ] **The character page**, laid out like the stadium's, with everything about a character:
   - [ ] Model, bat, textures, sizes, animations, stats, voice, name and profile. Built, and
         waits for a person's test. A changed size, stat, name and profile were checked in Dolphin.
-  - [ ] Its menu pictures: the name on the select screen, captain pictures, team logos, and the
-        portraits if it can be worked out which is whose.
+  - [ ] Its menu pictures: the name, the portraits, the captain pictures and the team logos.
+        Built, and waits for a person's test. Seen in Dolphin, but for the whole body and the
+        square between scenes of Challenge mode.
+  - [ ] The six captains' artwork of Challenge mode, such as the large picture on the map. It is
+        in pieces, in `tex/captain_artwork_*.dat`, and can be changed on Pictures until then.
 - [ ] **Changes from play testing.** Built, and wait for a person's test: moving in the 3D view
       with the mouse, Play that builds first and shows only the game's window, opening on All
       files, *Add…* on the list pages, and one list with all music.

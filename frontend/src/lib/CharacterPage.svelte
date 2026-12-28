@@ -193,6 +193,13 @@
   const picturesOf = (item: string) => pictures.filter(p => item === 'pictures' ? p.group === 'colour' && p.slot === slot : p.group === (item === 'teams' ? 'team' : item))
   const isPictures = $derived(PICTURES.some(([iid]) => iid === picked))
   const shownPictures = $derived(picturesOf(picked).map(p => ({ ...p, ...p.places[0], help: [p.help, sharedNote(p)].filter(Boolean).join(' ') })))
+  // the teams one below the other
+  const pictureSets = $derived.by<[string, typeof shownPictures][]>(() => {
+    if (picked !== 'teams') return [['', shownPictures]]
+    const sets = new Map<string, typeof shownPictures>()
+    for (const p of shownPictures) { const team = p.label.split(',')[0]; sets.set(team, [...sets.get(team) ?? [], p]) }
+    return [...sets]
+  })
   const nameOf = (s: number) => colours.find(v => v.slot === s)?.name ?? `slot ${s}`
   const sharedNote = (p: CharacterPicture) => p.shared.length ? `The game has just one for ${[p.slot, ...p.shared].map(nameOf).join(' and ')}, so it changes for ${p.shared.length > 1 ? 'all of them' : 'both'}.` : ''
   async function changePicture(work: () => Promise<string>) {
@@ -495,7 +502,7 @@
             </table>
           </div>
         {:else if isPictures}
-          <div class="files grid"><PictureGrid pictures={shownPictures} who={picked === 'pictures' ? colour?.name ?? d.name : d.name} {busy} onreplace={replacePicture} onrestore={p => changePicture(async () => { await api.restoreMenuPicture(id, p); return `Restored "${p.label}".` })} /></div>
+          <div class="files grid">{#each pictureSets as [head, set] (head)}{#if head}<h3>{head}</h3>{/if}<PictureGrid pictures={set} who={picked === 'pictures' ? colour?.name ?? d.name : d.name} {busy} onreplace={replacePicture} onrestore={p => changePicture(async () => { await api.restoreMenuPicture(id, p); return `Restored "${p.label}".` })} />{/each}</div>
         {:else if model}
           {#key model.entry + ':' + model.section + ':' + app.undos + ':' + filesRead}
             <ModelViewer entry={model.entry} models={model.models} banks={viewerBanks} parts={viewerParts} variants={viewerVariants} fill {variant} bind:bank bind:clip bind:playedBank bind:clipList={clips} {pose} />
@@ -623,6 +630,8 @@
   .middle { min-width: 0; min-height: 0; border: solid var(--line); border-width: 0 1px; }
   .files { height: 100%; overflow: auto; padding: 6px 8px; }
   .files.grid { padding: 14px 16px; }
+  .files h3 { margin: 18px 0 8px; font-size: 14px; }
+  .files h3:first-child { margin-top: 0; }
   table { width: 100%; }
   td { padding: 4px 10px; }
   td:nth-last-child(-n+2) { white-space: nowrap; }
