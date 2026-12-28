@@ -116,6 +116,17 @@ pub fn post_restore(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
     Resp::json(&json!({ "ok": true }))
 }
 
+/// Takes the notes out of one of the game's own songs.
+pub fn post_silence(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
+    let n = digits_param(p, "n")?;
+    let mut w = ctx.write();
+    let st = w.as_mut().ok_or_else(|| no_game(ctx))?;
+    let id = id_of(st, p.str("id"))?;
+    let data = st.with_silent_song(st.get(&id.to_string())?, n)?;
+    replace_all(ctx, st, id, &data, &format!("Silence song {} in", n + 1))?;
+    Resp::json(&json!({ "ok": true }))
+}
+
 pub fn post_import(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
     let n = digits_param(p, "n")?;
     let form = req.form()?;

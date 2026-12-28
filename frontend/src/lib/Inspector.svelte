@@ -25,6 +25,7 @@
   const key = (r: NumRow) => `${title}\n${r.id}`
   // rounded to 3 decimals, no trailing zeros
   const fmt = (v: number) => (Number.isFinite(v) ? String(Math.round(v * 1000) / 1000) : '')
+  const hexOf = (v: number) => '#' + v.toString(16).padStart(6, '0')
   const clamp = (r: NumRow, v: number) => Math.min(r.max ?? Infinity, Math.max(r.min ?? -Infinity, v))
 
   function typed(r: NumRow, text: string) {
@@ -119,6 +120,16 @@
             <option value={String(v)}>{name}</option>
           {/each}
         </select>
+      {:else if r.kind === 'colour'}
+        <input
+          type="color"
+          class="col"
+          aria-label={r.label}
+          disabled={!r.can.ok}
+          title={r.can.ok ? hexOf(r.value) : (r.can.why ?? undefined)}
+          value={hexOf(r.value)}
+          onchange={(e) => r.set(parseInt(e.currentTarget.value.slice(1), 16))}
+        >
       {:else}
         <span class="txt">{r.value}</span>
       {/if}
@@ -146,6 +157,7 @@
   .num.bad { border-color: var(--warn); }
   .unit { font-size: 12px; }
   .sel { max-width: 120px; padding: 3px 6px; font-size: 13px; flex-shrink: 0; }
+  .col { width: 70px; height: 26px; padding: 2px; flex-shrink: 0; }
   .txt { max-width: 55%; text-align: right; overflow-wrap: anywhere; flex-shrink: 0; }
-  .num:disabled, .sel:disabled { opacity: .5; }
+  .num:disabled, .sel:disabled, .col:disabled { opacity: .5; }
 </style>

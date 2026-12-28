@@ -33,6 +33,13 @@ pub fn get_stadium(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
     Resp::json(&*d)
 }
 
+/// Its music, sounds and menu pictures.
+pub fn get_extras(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
+    let r = ctx.read();
+    let e = stadiums::extras(open(ctx, &r)?, park(p)?)?;
+    Resp::json(&serde_json::to_value(e)?)
+}
+
 fn park(p: &Params) -> Result<usize, ApiError> {
     let sid = digits_param(p, "sid")?;
     if sid >= stadiums::NAMES.len() {

@@ -88,7 +88,7 @@
   const skyOf = (f: { sky?: { night: boolean } | null }) => f.sky ? (f.sky.night ? 'night' : 'day') : ''
   const editable = $derived(!!park?.kinds.length)
   // the curated stadium tables that the park's editor doesn't have
-  const parkTables = $derived(app.tables.filter(t => t.curated && t.about === 'stadium' && !park?.rules.some(r => r.tables.includes(t.key))))
+  const parkTables = $derived(app.tables.filter(t => t.curated && t.about === 'stadium' && ![...park?.rules ?? [], ...park?.kinds ?? []].some(r => r.tables.includes(t.key))))
 
   // another park in this one's place
   const TOY = 6

@@ -81,6 +81,32 @@ fn notes(events: &[&Event], from: i64) -> Vec<u8> {
     out
 }
 
+/// The song without its notes. It lasts as long, and it starts again at the same place.
+pub fn silent(song: &Song) -> Song {
+    let end = song.repeat.map_or(song.ticks(), |r| r.end);
+    let mut tracks: Vec<(u8, u8)> = Vec::new();
+    for e in &song.events {
+        if !tracks.iter().any(|t| t.0 == e.track) {
+            tracks.push((e.track, e.channel));
+        }
+    }
+    // "all notes off", which changes nothing, keeps each track going to the end
+    let off = |time, (track, channel)| Event {
+        time,
+        kind: EventKind::Control,
+        track,
+        channel,
+        a: 123,
+        b: 0,
+        length: 0,
+    };
+    let at = |time| tracks.iter().map(move |&t| off(time, t));
+    Song {
+        events: at(0).chain(at(end)).collect(),
+        ..song.clone()
+    }
+}
+
 /// A song in the game's format.
 pub fn encode(song: &Song) -> Result<Vec<u8>> {
     let mut tracks: Vec<Vec<&Event>> = vec![Vec::new(); TRACKS];

@@ -242,6 +242,16 @@ const ROUTES: &[(&str, &str, Handler)] = &[
         "/api/entry/{id}/tex/{n}/replace",
         edit::post_replace_texture,
     ),
+    (
+        "POST",
+        "/api/entry/{id}/tex/{n}/restore",
+        edit::post_restore_texture,
+    ),
+    (
+        "GET",
+        "/api/entry/{id}/textures/changed",
+        edit::get_changed_textures,
+    ),
     ("POST", "/api/entry/{id}/roster", roster::post_stats),
     ("GET", "/api/characters", characters::get_characters),
     ("POST", "/api/characters/clone", characters::post_clone),
@@ -252,6 +262,7 @@ const ROUTES: &[(&str, &str, Handler)] = &[
     ("POST", "/api/music/root", music::post_root),
     ("POST", "/api/music/restore", music::post_restore),
     ("POST", "/api/music/install", music::post_install),
+    ("POST", "/api/music/silence", music::post_silence),
     // characters, sounds and stadiums
     ("GET", "/api/roster", roster::get_roster),
     ("GET", "/api/roster/{cid}/export", roster::get_export),
@@ -268,8 +279,19 @@ const ROUTES: &[(&str, &str, Handler)] = &[
         "/api/entry/{id}/audio/{n}/restore",
         sounds::post_restore,
     ),
+    (
+        "POST",
+        "/api/entry/{id}/audio/{n}/silence",
+        sounds::post_silence,
+    ),
+    (
+        "POST",
+        "/api/entry/{id}/song/{n}/silence",
+        songs::post_silence,
+    ),
     ("GET", "/api/stadiums", stadiums::get_stadiums),
     ("GET", "/api/stadiums/{sid}", stadiums::get_stadium),
+    ("GET", "/api/stadiums/{sid}/extras", stadiums::get_extras),
     ("GET", "/api/stadiums/{sid}/parts", stadiums::get_parts),
     ("POST", "/api/stadiums/{sid}/parts", stadiums::post_parts),
     (

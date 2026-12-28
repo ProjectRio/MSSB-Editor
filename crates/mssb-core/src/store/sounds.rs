@@ -45,6 +45,16 @@ impl Store {
             .ok_or_else(|| anyhow!("entry {} has no sample {id}", e.id))
     }
 
+    /// The entry's sample `id` without its sound, as long as the original.
+    pub fn silent_sample(&self, e: &Entry, id: u16) -> Result<RawSample> {
+        let original = self.original(e)?;
+        let old = original.map(|d| soundedit::samples(&d)).transpose()?;
+        match old.and_then(|mut all| all.remove(&id)) {
+            Some(s) => s.silent(),
+            None => self.raw_sample(e, id)?.silent(),
+        }
+    }
+
     /// The numbers of the entry's samples that were replaced.
     pub fn changed_samples(&self, e: &Entry) -> Result<Vec<usize>> {
         let Some(original) = self.original(e)? else {

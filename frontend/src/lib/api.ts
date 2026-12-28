@@ -106,8 +106,12 @@ export interface ParkAim { id: string; label: string; least: number; reach: numb
 // Numbers for all of a kind, or for the park when `kind` is null. `code` names what only a code mod changes.
 export interface ParkRules {
   id: string; name: string; kind: string | null; help: string; code: string; edit: Can
-  rules: (ParkNumber & { value: number })[]; changed: boolean; tables: string[]
+  item: string                 // what the park's own are under in the list
+  rules: (ParkNumber & { value: number; options: [number, string][]; colour: boolean })[]; changed: boolean; tables: string[]
 }
+// What belongs to a park and isn't in its files: the track, the group of sounds and the pictures in the menus.
+export interface MenuPicture { entry: number; n: number; label: string; width: number; height: number }
+export interface ParkExtras { music: string; sounds: number | null; pictures: MenuPicture[] }
 export interface ParkPoint { name: string; pos: number[] }
 export interface Park { kinds: ParkKind[]; rules: ParkRules[]; layouts: [string, string][]; situations: [string, string][]; points: ParkPoint[]; stamp: string; why: string | null }
 export interface ParkDraft { from: number | null; pos: number[]; rot: number; scale: number[]; fields: Record<string, number>; area: number[][] | null }
@@ -245,6 +249,7 @@ export const api = {
   music: () => j<MusicInfo>('/api/music'),
   musicJob: (id: string) => j<Job>('/api/music/job/' + id),
   musicRestore: (track: string) => j<{ ok: boolean }>('/api/music/restore?track=' + encodeURIComponent(track), { method: 'POST' }),
+  musicSilence: (track: string) => j<{ ok: boolean }>('/api/music/silence?track=' + encodeURIComponent(track), { method: 'POST' }),
   musicRoot: (path: string) => j<{ root: string }>('/api/music/root?path=' + encodeURIComponent(path), { method: 'POST' }),
   musicInstall: (fd: FormData) => j<{ job: string }>('/api/music/install', { method: 'POST', body: fd }),
   modified: () => j<{ ids: number[]; edited: number[]; tables: string[]; clones: SlotInfo[] }>('/api/modified'),
@@ -257,6 +262,8 @@ export const api = {
   replace: (id: number, fd: FormData) => j<ReplaceResult>(`/api/entry/${id}/replace`, { method: 'POST', body: fd }),
   replaceTexture: (id: number, n: number, fd: FormData, resize = false) =>
     j<ReplaceResult & { texture: ReplacedTexture }>(`/api/entry/${id}/tex/${n}/replace${resize ? '?resize=1' : ''}`, { method: 'POST', body: fd }),
+  changedTextures: (id: number) => j<{ changed: number[] }>(`/api/entry/${id}/textures/changed`),
+  restoreTexture: (id: number, n: number) => j<ReplaceResult>(`/api/entry/${id}/tex/${n}/restore`, { method: 'POST' }),
   modelReplace: (id: number, sec: number) => j<{ why: string | null; stadium: boolean; skeleton: boolean; shapes: boolean }>(`/api/entry/${id}/model/${sec}/replace`),
   songPlan: (id: number, n: number, fd: FormData) => j<SongPlan>(`/api/entry/${id}/song/${n}/plan`, { method: 'POST', body: fd }),
   songImport: (id: number, n: number, fd: FormData) => j<ReplaceResult & { song: { notes: string[] } }>(`/api/entry/${id}/song/${n}/import`, { method: 'POST', body: fd }),
@@ -297,10 +304,13 @@ export const api = {
   sounds: () => j<{ groups: SoundGroup[] }>('/api/sounds'),
   changedSounds: (id: number) => j<{ changed: number[] }>(`/api/entry/${id}/sounds/changed`),
   replaceSound: (id: number, n: number, fd: FormData) => j<{ ok: boolean; files: number }>(`/api/entry/${id}/audio/${n}/replace`, { method: 'POST', body: fd }),
+  silenceSound: (id: number, n: number, stereo: boolean) => j<{ ok: boolean; files: number }>(`/api/entry/${id}/audio/${n}/silence${stereo ? '?stereo=1' : ''}`, { method: 'POST' }),
+  silenceSong: (id: number, n: number) => j<{ ok: boolean }>(`/api/entry/${id}/song/${n}/silence`, { method: 'POST' }),
   restoreSong: (id: number, n: number) => j<{ ok: boolean }>(`/api/entry/${id}/song/${n}/restore`, { method: 'POST' }),
   restoreSound: (id: number, n: number, stereo: boolean) => j<{ ok: boolean; files: number }>(`/api/entry/${id}/audio/${n}/restore${stereo ? '?stereo=1' : ''}`, { method: 'POST' }),
   stadiums: () => j<{ stadiums: StadiumEntry[] }>('/api/stadiums'),
   stadium: (id: number) => j<StadiumDetail>('/api/stadiums/' + id),
+  parkExtras: (id: number) => j<ParkExtras>(`/api/stadiums/${id}/extras`),
   park: (id: number) => j<Park>(`/api/stadiums/${id}/parts`),
   savePark: (id: number, stamp: string, drafts: ParkDrafts) => j<Park>(`/api/stadiums/${id}/parts`, send({ stamp, ...drafts })),
   fence: (id: number) => j<Fence>(`/api/stadiums/${id}/fence`),

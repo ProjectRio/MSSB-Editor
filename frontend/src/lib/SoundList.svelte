@@ -109,6 +109,7 @@
     removing = null
     await change(async () => { await api.removeSound(entry, r.sample!); return { files: 1 } }, `Removed ${r.name}`)
   }
+  const silence = (r: Row) => change(() => api.silenceSound(entry, r.sample!, r.stereo), `${r.name} is silent now`)
   const restore = (r: Row) => change(() => api.restoreSound(entry, r.sample!, r.stereo), `Restored ${r.name}`)
 
   let paused = $state(true)
@@ -149,7 +150,7 @@
         <td class="num">{r.sample !== null ? secs(r.seconds) : ''}</td>
         <td class="num dim">{r.sample !== null ? (r.rate / 1000).toFixed(1) + ' kHz' : ''}</td>
         <td class="num act">{#if r.sample !== null}<a class="small" href={r.stereo ? urls.audioStereo(entry, r.sample, true) : urls.audioDownload(entry, r.sample)} onclick={e => e.stopPropagation()}>WAV</a>
-          {#if canEdit}<button class="small" disabled={busy} onclick={e => { e.stopPropagation(); edit(r) }}>Replace…</button>{/if}
+          {#if canEdit}<button class="small" disabled={busy} onclick={e => { e.stopPropagation(); edit(r) }}>Replace…</button>{#if !own}<button class="small" disabled={busy} title="The game then plays nothing here" onclick={e => { e.stopPropagation(); silence(r) }}>Silence</button>{/if}{/if}
           {#if own && canEdit && sfx.length > 1}
             {#if removing === r.key}<button class="small danger" disabled={busy} onclick={e => { e.stopPropagation(); remove(r) }}>Delete the file</button>
             {:else}<button class="small" disabled={busy} onclick={e => { e.stopPropagation(); removing = r.key }}>Delete…</button>{/if}

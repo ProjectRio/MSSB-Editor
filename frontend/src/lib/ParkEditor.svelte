@@ -2,7 +2,7 @@
   // What stands in a park: a list of the things, the park in 3D and the selected one's settings.
   // Edits stay on this page until Save, which is one step for Undo.
   import { onMount, untrack } from 'svelte'
-  import { api, urls, type Can, type Fence, type FenceDraft, type FenceMove, type FenceProblem, type Park, type ParkAim, type ParkDrafts, type ParkKind, type ParkPart, type ParkRules, type PropModel, type StadiumDetail } from './api'
+  import { api, urls, type Can, type Fence, type FenceDraft, type FenceMove, type FenceProblem, type Park, type ParkAim, type ParkDrafts, type ParkExtras as Extras, type ParkKind, type ParkPart, type ParkRules, type PropModel, type StadiumDetail } from './api'
   import { app } from './state.svelte'
   import { go, to } from './router.svelte'
   import { register } from './unsaved.svelte'
@@ -11,6 +11,7 @@
   import { VIEW_HELP, type TagLegend } from './scene3d'
   import ActionBar from './ActionBar.svelte'
   import Inspector from './Inspector.svelte'
+  import ParkExtras from './ParkExtras.svelte'
   import PartList from './PartList.svelte'
   import ParkScene, { around, type Layers, type SceneAim, type SceneFence, type SceneItem } from './ParkScene.svelte'
 
@@ -99,7 +100,7 @@
       drafts = start(p)
       rules = startRules(p)
       if (!p.layouts.some(l => l[0] === layout)) layout = p.layouts[0]?.[0] ?? ''
-      if (selected && !find(selected) && !onFence(selected)) selected = null
+      if (selected && !find(selected) && !stays(selected)) selected = null
     })
   })
 
@@ -144,6 +145,8 @@
   }
   const away = (p: number[]) => `${Math.hypot(p[0], p[2]).toFixed(1)} m`
   const onFence = (id: string | null) => !!id?.startsWith('fence:')
+  const PARK = 'park:'
+  const stays = (id: string | null) => onFence(id) || !!id?.startsWith(PARK)   // whatever else changes
   const FENCE = 'fence:all'
   const field = (angle: number) => { const d = angle / Math.PI * 180; return Math.abs(d) < 15 ? 'center field' : `${d < 0 ? 'left' : 'right'} ${Math.abs(d) > 45.5 ? 'foul ground' : 'field'}` }
   const angleOf = (f: Fence, n: number) => direction(f.points[n].at[0], f.points[n].at[1])
@@ -250,7 +253,8 @@
     const f = here, own = f && slotFence(f)
     if (!f || !own || bent.stamp !== f.stamp) return []
     const now = fenceAt(f, bent.points)
-    return stands.flatMap(k => (drafts[k.id] ?? []).flatMap((i, n) => {
+    // a copied park brings its dugouts along
+    return stands.filter(k => k.id !== 'dugouts').flatMap(k => (drafts[k.id] ?? []).flatMap((i, n) => {
       const [x, , z] = i.pos, a = direction(x, z), r = Math.hypot(x, z)
       const was = own(a), is = now(a).far
       if (r < 1) return []
@@ -278,11 +282,23 @@
   }
   const sceneFence = $derived<SceneFence | null>(here && bent.stamp === here.stamp ? { f: here, points: bent.points.map(p => ({ ...p })), picture: bent.picture, shown: fenceShown, marks: [...problems.flatMap(p => p.at ? [p.at] : []), ...crossed.map(c => c.at), ...unfit.map(c => c.at)] } : null)
 
-  const PARK = 'the-park'
+  // The park itself: its rules, by what they are under, and what isn't in its files.
   const parkRules = $derived(rulesOf(undefined))
-  const whole = $derived<ListGroup[]>(!parkRules.length ? [] : [{
-    id: PARK, name: 'The park', changed: parkRules.some(s => s.changed),
-    items: [{ id: PARK, name: 'How the ball plays', mark: parkRules.some(s => Object.keys(rulesChanged(s)).length) ? 'edited' as const : undefined }],
+  const ruleItems = $derived([...new Set(parkRules.map(s => s.item))])
+  let extras = $state.raw<Extras | null>(null)
+  $effect(() => { api.parkExtras(stadium.id).then(e => { extras = e }, () => {}) })
+  const EXTRAS = { music: 'Music', sounds: 'Sounds', pictures: 'Menu pictures' }
+  const shownExtras = $derived((Object.keys(EXTRAS) as (keyof typeof EXTRAS)[]).filter(k => extras && (k === 'sounds' ? extras.sounds !== null : k === 'pictures' ? extras.pictures.length : true)))
+  /** What of the park is selected. Its first rules, when nothing is. */
+  const parkItem = $derived(selected === null ? ruleItems[0] ?? '' : selected.startsWith(PARK) ? selected.slice(PARK.length) : '')
+  const extra = $derived(shownExtras.find(k => k === parkItem))
+  const itemRules = $derived(parkRules.filter(s => s.item === parkItem))
+  const whole = $derived<ListGroup[]>(!parkRules.length && !shownExtras.length ? [] : [{
+    id: 'the-park', name: 'The park', changed: parkRules.some(s => s.changed),
+    items: [
+      ...ruleItems.map(name => ({ id: PARK + name, name, mark: parkRules.some(s => s.item === name && Object.keys(rulesChanged(s)).length) ? 'edited' as const : undefined })),
+      ...shownExtras.map(k => ({ id: PARK + k, name: EXTRAS[k] })),
+    ],
   }])
   const groups = $derived<ListGroup[]>(kinds.map(k => ({
     id: k.id, name: k.plural, shown: !hidden[k.id], changed: differs(k),
@@ -334,7 +350,7 @@
   }))))
 
   function select(id: string | null, fromList = false) {
-    if (id === PARK) id = null
+    if (id?.startsWith(PARK)) { selected = id; note = ''; return }
     if (onFence(id)) {
       selected = id; note = ''; mode = 'move'
       if (fromList) { fenceShown = true; if (id !== FENCE && !view?.inView(id!)) view?.look(id!) }
@@ -387,34 +403,37 @@
     if (k.id === 'star-panels' && v === 5) i.pos[1] = 0.02
   }
 
-  const adds = $derived<Action[]>(stands.map(k => ({ id: 'add-' + k.id, label: `Add ${k.name}`, can: canAdd(k), run: () => add(k) })))
+  const adds = $derived<Action[]>(stands.filter(k => k.new || k.max > k.min).map(k => ({ id: 'add-' + k.id, label: `Add ${k.name}`, can: canAdd(k), run: () => add(k) })))
   const actions = $derived.by<Action[]>(() => {
-    const k = kind, i = item, walls = onFence(selected)
+    const k = kind, i = item, walls = onFence(selected), part = selected?.startsWith(PARK) ? parkItem : ''
     const pick = no(walls ? 'A park has one fence. It can be moved, raised and changed.' : 'Select one first, in the list or in the park.')
     const model = k && i ? modelsOf(k, i, place)[0] : undefined
     const back = k ? [k] : park.kinds.filter(x => !x.situation && differs(x))
-    const sets = k || walls ? [] : parkRules.filter(s => s.changed)
-    if (walls) back.length = 0
-    const line = fence?.changed && (walls || !k)
-    const restorable = walls && fence && !fence.edit.ok ? fence.edit : !walls && !editable.ok ? editable
+    const sets = k || walls ? [] : (part ? itemRules : parkRules).filter(s => s.changed)
+    if (walls || part) back.length = 0
+    const line = fence?.changed && (walls || !k && !part)
+    const restorable = extra ? no('Each has a Restore of its own, once it is replaced.') : walls && fence && !fence.edit.ok ? fence.edit : !walls && !editable.ok ? editable
       : count ? no('Save or cancel your edits first.')
       : back.some(differs) || sets.length || line ? YES
-      : no(walls ? 'The fence is as in the original game.' : k ? `The ${k.plural.toLowerCase()} are as in the original game.` : 'Everything here is as in the original game.')
+      : no(walls ? 'The fence is as in the original game.' : part ? 'This is as in the original game.' : k ? `The ${k.plural.toLowerCase()} are as in the original game.` : 'Everything here is as in the original game.')
     return [
       { id: 'duplicate', label: 'Duplicate', can: k && i ? canAdd(k) : pick, run: () => duplicate(k!, i!) },
       { id: 'replace', label: 'Replace model', can: model ? YES : k ? no('It has no model of its own.') : pick, title: 'Opens the file its model is in, where you can put in your own', run: () => go('file', model!.file) },
       { id: 'delete', label: 'Delete', danger: true, can: k && i ? canDelete(k) : pick, run: () => remove(k!, i!) },
-      { id: 'restore', label: walls ? 'Restore the fence' : k ? `Restore ${k.plural}` : 'Restore all', can: restorable, title: 'Puts back what the original game has', run: () => restore([...back, ...sets].map(x => x.id), !!line) },
+      { id: 'restore', label: walls ? 'Restore the fence' : part ? 'Restore' : k ? `Restore ${k.plural}` : 'Restore all', can: restorable, title: 'Puts back what the original game has', run: () => restore([...back, ...sets].map(x => x.id), !!line) },
     ]
   })
 
   const ruleRows = (sets: ParkRules[]) => sets.flatMap<Row>(s => [
     { kind: 'head', id: s.id, label: s.name, note: s.help, code: s.code },
-    ...s.rules.map(({ value, ...r }): Row => ({ kind: 'number', ...r, id: `${s.id}.${r.id}`, value: rules[s.id]?.[r.id] ?? value, can: s.edit, set: v => (rules[s.id][r.id] = v) })),
+    ...s.rules.map(({ value, options, colour, ...r }): Row => {
+      const row = { ...r, id: `${s.id}.${r.id}`, value: rules[s.id]?.[r.id] ?? value, can: s.edit, set: (v: number) => { rules[s.id][r.id] = v } }
+      return colour ? { kind: 'colour', ...row } : options.length ? { kind: 'choice', ...row, options } : { kind: 'number', ...row }
+    }),
   ])
   const rows = $derived.by<Row[]>(() => {
     const k = kind, i = item
-    if (!k || !i) return ruleRows(parkRules)
+    if (!k || !i) return ruleRows(itemRules)
     const num = (id: string, label: string, value: number, can: Can, set: (v: number) => void, more = {}): Row =>
       ({ kind: 'number', id, label, value, can: k.edit.ok ? can : k.edit, set, unit: 'm', min: -LIMIT, max: LIMIT, ...more })
     const move = held ? no(held) : YES
@@ -452,7 +471,7 @@
       for (const x of park.kinds) if (changesOf(x)) out.kinds[x.id] = drafts[x.id].map(i => ({ from: i.from, pos: i.pos, rot: i.rot, scale: i.scale, fields: i.fields, area: reshaped(i) ? areaOf(i) : null }))
       for (const s of park.rules) { const r = rulesChanged(s); if (Object.keys(r).length) out.rules[s.id] = r }
       onpark(await api.savePark(stadium.id, park.stamp, out))
-      if (!onFence(selected)) selected = k && at >= 0 ? `${k.id}:${at}` : null
+      if (!stays(selected)) selected = k && at >= 0 ? `${k.id}:${at}` : null
       if (out.fence) await readFence()
       await app.edited()
       note = 'Saved.'
@@ -463,7 +482,7 @@
     if (fence) bent = startFence(fence)
     drafts = start(park)
     rules = startRules(park)
-    if (selected && !find(selected) && !onFence(selected)) selected = null
+    if (selected && !find(selected) && !stays(selected)) selected = null
     err = ''; note = ''
   }
   async function restore(ids: string[], line: boolean) {
@@ -516,7 +535,7 @@
 <div class="actions"><ActionBar actions={adds} /><ActionBar {actions} /></div>
 
 <div class="frame"><div class="editor">
-  <div class="side list"><PartList groups={[...whole, ...fenceGroups, ...groups]} selected={selected ?? PARK} onselect={id => select(id, true)} ontoggle={g => { if (g === 'fence') fenceShown = !fenceShown; else hidden[g] = !hidden[g] }} /></div>
+  <div class="side list"><PartList groups={[...whole, ...fenceGroups, ...groups]} selected={selected ?? PARK + parkItem} onselect={id => select(id, true)} ontoggle={g => { if (g === 'fence') fenceShown = !fenceShown; else hidden[g] = !hidden[g] }} /></div>
   <div class="middle">
     <ParkScene bind:this={view} bind:legend bind:names {entry} {items} {scenery} points={park.points} {layers} {selected} {animate} {lit}
       fence={sceneFence} onfence={drag}
@@ -540,7 +559,8 @@
       <button class="chip" onclick={() => view?.reset()}>From home</button>
     </div>
   </div>
-  <div class="side">
+  {#if extra && extras}<div class="extra"><ParkExtras what={extra} {extras} stadium={stadium.name} /></div>{/if}
+  <div class="side" class:gone={!!extra}>
     {#if kind && item}
       <Inspector title={kind.names.length ? nameOf(kind, item, place) : `${kind.name} ${place + 1}`} help={kind.help} {rows} />
       {#if held}<p class="dim small">{held}</p>
@@ -552,7 +572,7 @@
       {#if !editable.ok}<p class="small">{editable.why}</p>{/if}
       <p class="dim small">Click something in the park or in the list to {editable.ok ? 'move it or change it' : 'see where it is'}.</p>
       {#if rows.length}
-        <Inspector title="The park" {rows}><a class="small" href={to('values', parkRules[0].tables[0])}>Compare the ball in all stadiums</a></Inspector>
+        <Inspector title={parkItem} {rows}><a class="small" href={to('values', itemRules[0].tables[0])}>Compare all stadiums</a></Inspector>
       {/if}
       <p class="dim small">{VIEW_HELP}</p>
     {/if}
@@ -591,10 +611,13 @@
   .actions { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
   .legend { display: flex; gap: 4px 12px; flex-wrap: wrap; font-size: 11px; color: var(--dim); margin-bottom: 8px; }
   .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
-  .editor { display: grid; grid-template-columns: 235px minmax(0, 1fr) 250px; height: max(430px, 100vh - 450px); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; background: var(--panel); }
-  .side { min-width: 0; min-height: 0; overflow-y: auto; padding: 10px 12px; }
-  .side.list { padding: 4px; overflow: hidden; }
-  .middle { position: relative; min-width: 0; border: solid var(--line); border-width: 0 1px; }
+  .editor { display: grid; grid-template-columns: 235px minmax(0, 1fr) 250px; grid-template-rows: minmax(0, 1fr); height: max(430px, 100vh - 450px); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; background: var(--panel); }
+  .side { grid-column: 3; grid-row: 1; min-width: 0; min-height: 0; overflow-y: auto; padding: 10px 12px; }
+  .side.list { grid-column: 1; grid-row: 1; padding: 4px; overflow: hidden; }
+  .side.gone { visibility: hidden; }
+  /* over the park, which stays as it is under it */
+  .extra { grid-column: 2 / -1; grid-row: 1 / -1; z-index: 3; min-width: 0; min-height: 0; overflow-y: auto; background: var(--panel); border-left: 1px solid var(--line); }
+  .middle { grid-column: 2; grid-row: 1; position: relative; min-width: 0; border: solid var(--line); border-width: 0 1px; }
   .over { position: absolute; inset: 8px 8px auto 8px; display: flex; gap: 6px; flex-wrap: wrap; pointer-events: none; }
   .over .chip { pointer-events: auto; opacity: .92; }
   .push { flex: 1; }
@@ -606,7 +629,7 @@
   @container (max-width: 960px) {
     /* the settings go below, so that the park keeps its width; always as tall, so that it stays where it is */
     .editor { grid-template-columns: 190px minmax(0, 1fr); grid-template-rows: minmax(300px, 1fr) 190px; height: max(560px, 100vh - 260px); }
-    .side:last-child { grid-column: 1 / -1; border-top: 1px solid var(--line); }
+    .side:last-child { grid-column: 1 / -1; grid-row: 2; border-top: 1px solid var(--line); }
     .middle { border-right: 0; }
   }
 </style>

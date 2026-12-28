@@ -32,6 +32,7 @@ pub mod media;
 pub mod models;
 pub mod songs;
 pub mod sounds;
+pub mod textures;
 
 /// File extension for an entry kind (Python's EXT_BY_KIND).
 pub fn ext_by_kind(kind: &str) -> &'static str {

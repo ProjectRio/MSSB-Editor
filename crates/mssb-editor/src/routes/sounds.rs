@@ -21,9 +21,6 @@ use crate::ctx::Ctx;
 use crate::http::{ApiError, ApiResult, Field, Params, Req, Resp};
 use crate::undo::{self, What};
 
-/// The seven parks' sound groups, in stadium order (identified by ear by the user, 2026-09-17).
-const STADIUM_GROUPS: [u16; 7] = [42, 43, 44, 52, 2, 1, 6];
-
 /// The 32 characters' names by id (Python `{c["id"]: c["name"] for c in roster.character_ids()}`).
 fn character_names() -> BTreeMap<usize, String> {
     roster::character_ids()
@@ -44,7 +41,7 @@ pub fn is_demo(st: &Store) -> bool {
 
 /// What a file of sound effects holds, in the words of the Sounds page.
 fn file_name(id: u16, practice: bool, demo: bool) -> Option<String> {
-    let park = STADIUM_GROUPS.iter().position(|&g| g == id);
+    let park = stadiums::SOUND_GROUPS.iter().position(|&g| g == id);
     if let Some(name) = park.and_then(|i| stadiums::NAMES.get(i)) {
         return Some(format!("{name} - sounds"));
     }
@@ -113,7 +110,7 @@ pub fn get_sounds(ctx: &Ctx, _req: &Req, _p: &Params) -> ApiResult {
             None
         };
         let park = match (gtype, gid) {
-            (Some(1), Some(id)) => STADIUM_GROUPS
+            (Some(1), Some(id)) => stadiums::SOUND_GROUPS
                 .iter()
                 .position(|&g| g == id)
                 .and_then(|i| stadiums::NAMES.get(i))
@@ -294,6 +291,28 @@ pub fn post_replace(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
     }
     let made = st.sound_changes(&new)?;
     let what = What::file("Replace a sound in", st, entry(st, p.str("id"))?.id);
+    write_changes(ctx, st, &made, what)?;
+    Resp::json(&json!({ "ok": true, "files": made.len() }))
+}
+
+/// Makes a sample silent, or with `stereo=1` it and the next one.
+pub fn post_silence(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
+    let n = digits_param(p, "n")?;
+    let mut w = ctx.write();
+    let st = w.as_mut().ok_or_else(|| no_game(ctx))?;
+    let made = {
+        let e = entry(st, p.str("id"))?;
+        if st.added_has_wavs(e.id) {
+            return Err(ApiError::bad("this is your own sound: delete it instead"));
+        }
+        let mut new = BTreeMap::new();
+        for n in n..=n + usize::from(req.flag("stereo")) {
+            let id = st.sample_id(e, n)?;
+            new.insert(id, st.silent_sample(e, id)?);
+        }
+        st.sound_changes(&new)?
+    };
+    let what = What::file("Silence a sound in", st, entry(st, p.str("id"))?.id);
     write_changes(ctx, st, &made, what)?;
     Resp::json(&json!({ "ok": true, "files": made.len() }))
 }

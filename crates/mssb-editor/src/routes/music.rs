@@ -165,6 +165,22 @@ pub fn post_restore(ctx: &Ctx, req: &Req, _p: &Params) -> ApiResult {
     Resp::json(&json!({ "ok": true }))
 }
 
+/// Makes a track silent.
+pub fn post_silence(ctx: &Ctx, req: &Req, _p: &Params) -> ApiResult {
+    let track = arg(req, "track").unwrap_or("");
+    check_track(track)?;
+    let root = music::game_root().ok_or_else(|| ApiError::bad(READ_ONLY))?;
+    let mut w = ctx.write();
+    let st = w
+        .as_mut()
+        .ok_or_else(|| ApiError::from(anyhow::Error::new(ctx.no_game())))?;
+    let before = undo::look(st, vec![Part::Track(track.to_string())]);
+    music::silence(&root, track)?;
+    st.refresh_disc_entries();
+    undo::done(ctx, st, What::new("Silence", track), before);
+    Resp::json(&json!({ "ok": true }))
+}
+
 /// Puts a track's original back.
 pub(super) fn restore_track(ctx: &Ctx, st: &mut Store, track: &str) -> Result<(), ApiError> {
     let root = music::game_root().ok_or_else(|| ApiError::bad(READ_ONLY))?;
