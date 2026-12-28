@@ -170,6 +170,11 @@ pub fn install(
     installer::install(audio_path, root, track, progress, true)
 }
 
+/// Make a track silent. It stays as long as the stock one, since a scene can wait for its end.
+pub fn silence(root: &Path, track: &str) -> Result<()> {
+    installer::silence(root, track)
+}
+
 /// Put a track back to the stock file kept in its backup.
 pub fn restore(root: &Path, track: &str) -> Result<()> {
     installer::restore_backup(root, track)

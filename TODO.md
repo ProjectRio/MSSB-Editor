@@ -20,7 +20,8 @@ sounds, text and numbers of the game can all be changed. What it leaves out is u
   - [ ] *Replace with a copy of…*: another park's model, sky, walls and light in this one's
         place. Built, and waits for a person's test.
   - [ ] Where the fielders stand. Built and checked in Dolphin, and waits for a person's test.
-  - [ ] Everything else about a stadium on its page: its music, sounds and menu picture.
+  - [ ] Everything else about a stadium on its page: music, sounds, menu pictures, fog, sun,
+        lights, footprints and dugouts. Built, and waits for a person's test.
 - [ ] **The character page**, laid out like the stadium's, with everything about a character:
       also the sizes, bat, menu pictures and names that are elsewhere now.
 - [ ] **Changes from play testing.** Built, and wait for a person's test: moving in the 3D view

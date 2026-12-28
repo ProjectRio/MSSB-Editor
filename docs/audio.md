@@ -22,6 +22,10 @@ The music of the second form is kept in memory with the sounds (`LOOPS` in
 minute and a half for the main menu. For a longer file it offers a lower rate, which sounds
 duller.
 
+*Silence* beside a song or a sound makes the game play nothing there. The original can't be
+deleted, because the game loads it. The silent one is as long as the original, and *Restore*
+brings the original back.
+
 ## Replacing streamed music
 
 Any audio the built-in decoder (symphonia) can open is converted to 48 kHz 16-bit stereo and

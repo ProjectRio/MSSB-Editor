@@ -235,6 +235,22 @@ pub fn install(
     })
 }
 
+/// Writes silence as `target`, as long as the stock track.
+pub fn silence(root: &Path, target: &str) -> Result<()> {
+    let dest = tracks::snd_dir(root).join(target);
+    if !dest.is_file() {
+        return refuse(format!("{target} is not in this game."));
+    }
+    let kept = make_backup(root, target)?.unwrap_or_else(|| dest.clone());
+    let frames = fs::metadata(kept)?.len() as usize / dtkadpcm::FRAME_BYTES;
+    let nothing = [0; dtkadpcm::SAMPLES_PER_FRAME];
+    let frame = &dtkadpcm::encode(&nothing, &nothing)[..dtkadpcm::FRAME_BYTES];
+    let tmp = PathBuf::from(format!("{}.tmp", dest.display()));
+    fs::write(&tmp, frame.repeat(frames))?;
+    fs::rename(&tmp, &dest)?;
+    Ok(())
+}
+
 /// Decode a track from the dump to a WAV file (for previewing). Returns the
 /// number of sample frames written.
 pub fn extract(root: &Path, filename: &str, wav_path: &Path) -> Result<usize> {

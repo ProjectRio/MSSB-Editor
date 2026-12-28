@@ -28,11 +28,10 @@ without breaking the game. Delete depends on what is selected:
 | A thing in a stadium | The stadium no longer has it, within the numbers the game takes. |
 | A copy in another one's place | There is nothing to delete. *Restore* brings the original back. |
 | An original character, stadium, object or picture | Not possible, because the game loads it. *Replace* is offered. |
-| An original song or sound | Not possible. Replace it with a silent file. |
+| An original song or sound | Not possible, because the game plays it. *Silence* makes it play nothing. |
 
 ## Pages that don't follow these rules yet
 
 - **Characters:** the page has the model, textures, animations, voice and stats one below
   another. The bat, sizes, menu pictures and names are elsewhere or can't be changed.
-- **Stadiums:** music, sounds and the menu picture are on other pages.
 - **Objects, Pictures, Sounds and Text:** they have lists, and a thing opens its file's page.

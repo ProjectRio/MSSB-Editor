@@ -481,6 +481,109 @@ fn every_kind_of_edit_can_be_undone() {
     let out = String::from_utf8_lossy(&out).into_owned();
     assert!(status == 400 && out.contains("mound"), "{out}");
 
+    // the light, the fog and the dugouts of one park, in one step
+    let palace = "/api/stadiums/2/parts";
+    let (palace_was, garden_was) = (get_json(palace), get_json("/api/stadiums/4/parts"));
+    let mut places = fielders(&palace_was, "dugouts");
+    assert_eq!(places.as_array().unwrap().len(), 2);
+    places[1]["pos"] = json!([31.0, 0.0, -2.5]);
+    let look = json!({
+        "fog": {"kind": 2, "colour": 0x336699, "start": 50, "end": 200},
+        "sky": {"turn": 12, "sun-y": 150},
+        "light-1": {"colour": 0xFF8040, "from": 90, "height": 45},
+        "footprints": {"on": 0},
+    });
+    let edit =
+        json!({"stamp": palace_was["stamp"], "rules": look, "kinds": {"dugouts": draft(&places)}});
+    let made = post(palace, &edit);
+    assert_eq!(fielders(&made, "dugouts"), places);
+    for (set, rules) in look.as_object().unwrap() {
+        for (id, want) in rules.as_object().unwrap() {
+            let off = rule(&made, set, id).as_f64().unwrap() - want.as_f64().unwrap();
+            assert!(off.abs() <= 0.1, "{set} {id}: {off}");
+        }
+    }
+    assert_eq!(
+        rule(&made, "light-2", "from"),
+        rule(&palace_was, "light-2", "from")
+    );
+    let garden = get_json("/api/stadiums/4/parts");
+    assert_eq!(garden["rules"], garden_was["rules"]);
+    assert_eq!(
+        fielders(&garden, "dugouts"),
+        fielders(&garden_was, "dugouts")
+    );
+    // a kind of fog that there isn't
+    let edit = json!({"stamp": made["stamp"], "rules": {"fog": {"kind": 3}}});
+    let (status, out) = send("POST", palace, "", edit.to_string().into());
+    assert_eq!(status, 400, "{}", String::from_utf8_lossy(&out));
+    let all = ["fog", "sky", "light-1", "footprints", "dugouts"];
+    let back = post(&format!("{palace}/restore"), &json!({ "kinds": all }));
+    assert_eq!(back, palace_was);
+
+    // its pictures in the menus: one goes back without the others
+    let extras = get_json("/api/stadiums/2/extras");
+    assert_eq!(extras["music"], "wario_h.adp");
+    let pics = extras["pictures"].as_array().unwrap();
+    assert_eq!(pics.len(), 8);
+    let panoramas = pics[0]["entry"].as_u64().unwrap();
+    let one = |n: usize| format!("/api/entry/{panoramas}/tex/{}", pics[n]["n"]);
+    let changed =
+        || get_json(&format!("/api/entry/{panoramas}/textures/changed"))["changed"].clone();
+    let was = get(&format!("{}.png", one(0)));
+    let png = picture(100, 40, [200, 40, 40, 255]);
+    // the names of all parks have one palette, and only this name changes
+    uploaded(&format!("{}/replace", one(0)), &[], "a.png", &png);
+    assert_eq!(changed(), json!([pics[0]["n"]]));
+    let first = get(&format!("{}.png", one(0)));
+    uploaded(&format!("{}/replace?resize=1", one(4)), &[], "a.png", &png);
+    let mut both = vec![pics[0]["n"].clone(), pics[4]["n"].clone()];
+    both.sort_by_key(Value::as_u64);
+    assert_eq!(changed(), json!(both));
+    post(&format!("{}/restore", one(4)), &json!({}));
+    assert_eq!(changed(), json!([pics[0]["n"]]));
+    assert!(get(&format!("{}.png", one(0))) == first);
+    post(&format!("{}/restore", one(0)), &json!({}));
+    assert_eq!(changed(), json!([]));
+    assert!(get(&format!("{}.png", one(0))) == was);
+    post(&format!("/api/entry/{panoramas}/restore"), &json!({}));
+
+    // silence, for each way that the game has music and sounds
+    let quiet = |wav: &[u8]| wav[44..].iter().all(|b| *b == 0);
+    let park = extras["sounds"].as_u64().unwrap();
+    let music = get_json("/api/music");
+    let wario = music["tracks"].as_array().unwrap().iter();
+    let wario = wario.clone().find(|t| t["file"] == "wario_h.adp").unwrap()["entry"].clone();
+    let short = music["songs"].as_array().unwrap()[0].clone();
+    let short = format!("/api/entry/{}/song/{}", short["entry"], short["n"]);
+    for (heard, silence, restore) in [
+        (
+            format!("/api/entry/{park}/audio/0.wav"),
+            format!("/api/entry/{park}/audio/0/silence"),
+            format!("/api/entry/{park}/audio/0/restore"),
+        ),
+        (
+            format!("{short}.wav"),
+            format!("{short}/silence"),
+            format!("{short}/restore"),
+        ),
+        (
+            format!("/api/entry/{wario}/audio/0.wav"),
+            "/api/music/silence?track=wario_h.adp".into(),
+            "/api/music/restore?track=wario_h.adp".into(),
+        ),
+    ] {
+        let was = get(&heard);
+        assert!(!quiet(&was), "{heard}");
+        post(&silence, &json!({}));
+        assert!(quiet(&get(&heard)), "{silence}");
+        post("/api/undo", &json!({}));
+        assert!(get(&heard) == was, "{silence} undone");
+        post("/api/redo", &json!({}));
+        post(&restore, &json!({}));
+        assert!(get(&heard) == was, "{restore}");
+    }
+
     // the fence of a park with two files, saved in one step with how the ball plays there
     let yoshi = "/api/stadiums/3/parts";
     let line = "/api/stadiums/3/fence";

@@ -84,6 +84,25 @@ pub(super) enum At {
     /// This column of the park's row, in a table with this many. The European version has the
     /// table twice, for 50 and 60 Hz.
     Park(usize, usize),
+    /// The same, but only the park's first row, which is the one for matches.
+    Match(usize, usize),
+}
+
+/// What a number in the table is, and how the page has it.
+#[derive(Clone, Copy)]
+pub(super) enum How {
+    Plain,
+    /// One of these.
+    Choice(&'static [(f64, &'static str)]),
+    /// Red, green and blue after each other. The page has them as one number.
+    Colour,
+    /// The page has this many times the number. Whether the table's is a whole number.
+    Times(f64, bool),
+    /// A light's direction, seen from above in degrees with the clock from straight out. The
+    /// table has where it shines to, and 4096 for the whole circle.
+    From,
+    /// A light's height above the horizon in degrees. The table counts from straight below.
+    Height,
 }
 
 /// A number that holds for all of a kind, or for the park.
@@ -96,6 +115,7 @@ pub(super) struct RuleDef {
     pub min: f64,
     pub max: f64,
     pub step: f64,
+    pub how: How,
 }
 
 pub(super) struct RulesDef {
@@ -103,6 +123,8 @@ pub(super) struct RulesDef {
     pub name: &'static str,
     /// The kind it is about. None for the park.
     pub kind: Option<&'static str>,
+    /// Where the park's own are in the list.
+    pub item: &'static str,
     pub help: &'static str,
     /// What of it is in the code, where a number can't reach it.
     pub code: &'static str,
@@ -591,6 +613,7 @@ const fn rule(id: &'static str, label: &'static str, table: &'static str, n: usi
         min: 0.0,
         max: 2.0,
         step: 0.05,
+        how: How::Plain,
     }
 }
 
@@ -615,10 +638,16 @@ const fn pad(id: &'static str, label: &'static str, col: usize) -> RuleDef {
     rule(id, label, "toyFieldPadBounceConstants", col)
 }
 
+/// What the park's own rules are called in the list.
+const BALL: &str = "How the ball plays";
+const SKY: &str = "Fog, sky and sun";
+const LIGHT: &str = "Light";
+
 const BOUNCE: RulesDef = RulesDef {
     id: "bounce",
     name: "Ball bounce",
     kind: None,
+    item: BALL,
     help: "How much of its speed the ball keeps. 1 keeps all of it, 0 stops the ball.",
     code: "",
     rules: &[
@@ -634,6 +663,200 @@ const BOUNCE: RulesDef = RulesDef {
     ],
 };
 
+const fn look(id: &'static str, label: &'static str, table: &'static str, at: At) -> RuleDef {
+    RuleDef {
+        at,
+        unit: "m",
+        min: -1000.0,
+        max: 1000.0,
+        step: 5.0,
+        ..rule(id, label, table, 0)
+    }
+}
+
+const fn colour(id: &'static str, label: &'static str, table: &'static str, at: At) -> RuleDef {
+    RuleDef {
+        unit: "",
+        min: 0.0,
+        max: 0xFF_FFFF as f64,
+        step: 1.0,
+        how: How::Colour,
+        ..look(id, label, table, at)
+    }
+}
+
+const fn draw(col: usize) -> At {
+    At::Park(col, 45)
+}
+
+const FOG: RulesDef = RulesDef {
+    id: "fog",
+    name: "Fog",
+    kind: None,
+    item: SKY,
+    help: "What is far from the camera takes on this colour. You see it in the game, not here.",
+    code: "",
+    rules: &[
+        RuleDef {
+            unit: "",
+            min: 0.0,
+            max: 7.0,
+            step: 1.0,
+            how: How::Choice(&[
+                (0.0, "None"),
+                (2.0, "Even"),
+                (4.0, "Thick early"),
+                (5.0, "Thick early, soft start"),
+                (6.0, "Thick late"),
+                (7.0, "Thick late, soft end"),
+            ]),
+            ..look("kind", "Fog", "stadiumDrawSettings", draw(3))
+        },
+        colour("colour", "Colour", "stadiumDrawSettings", draw(0)),
+        RuleDef {
+            min: 0.0,
+            ..look("start", "Starts at", "stadiumDrawSettings", draw(4))
+        },
+        RuleDef {
+            min: 1.0,
+            ..look("end", "Full at", "stadiumDrawSettings", draw(5))
+        },
+    ],
+};
+
+const SUN: RulesDef = RulesDef {
+    id: "sky",
+    name: "Sky, sun and shadows",
+    kind: None,
+    item: SKY,
+    help: "The sun is where the glare is when the camera looks at it. Shadows fall away from the \
+           main light, which is under Light.",
+    code: "",
+    rules: &[
+        RuleDef {
+            unit: "°/min",
+            min: -360.0,
+            max: 360.0,
+            step: 1.0,
+            // radians in each of 60 frames a second
+            how: How::Times(3600.0 * 180.0 / std::f64::consts::PI, false),
+            ..look("turn", "Sky turns", "stadiumDrawSettings", draw(36))
+        },
+        RuleDef {
+            unit: "%",
+            min: 0.0,
+            max: 100.0,
+            how: How::Times(100.0 / 255.0, true),
+            ..look("shadow", "Shadow darkness", "stadiumDrawSettings", draw(42))
+        },
+        look("sun-x", "Sun, right of home", "sunLayers", At::Park(48, 60)),
+        look("sun-z", "Sun, out from home", "sunLayers", At::Park(50, 60)),
+        RuleDef {
+            how: How::Times(-1.0, false),
+            ..look("sun-y", "Sun, height", "sunLayers", At::Park(49, 60))
+        },
+    ],
+};
+
+const fn lamp(
+    id: &'static str,
+    name: &'static str,
+    help: &'static str,
+    rules: &'static [RuleDef],
+) -> RulesDef {
+    RulesDef {
+        id,
+        name,
+        kind: None,
+        item: LIGHT,
+        help,
+        code: "",
+        rules,
+    }
+}
+
+/// The three rules of light `$n`.
+macro_rules! light {
+    ($n:literal) => {
+        &[
+            colour("colour", "Colour", LIGHTS, At::Match($n * 6 + 3, 28)),
+            RuleDef {
+                unit: "°",
+                min: -360.0,
+                max: 360.0,
+                how: How::From,
+                ..look("from", "Comes from", LIGHTS, At::Match($n * 6 + 2, 28))
+            },
+            RuleDef {
+                unit: "°",
+                min: -90.0,
+                max: 90.0,
+                how: How::Height,
+                ..look("height", "Height", LIGHTS, At::Match($n * 6 + 1, 28))
+            },
+        ]
+    };
+}
+
+const LIGHTS: &str = "inputParams";
+const LIGHT_1: RulesDef = lamp(
+    "light-1",
+    "Main light",
+    "The lights fall on the players and on the things in the park. The park has its own light and \
+     shade in its model. A direction of 0° is straight out from home, and 90° is right. These are \
+     for matches: the minigames have lights of their own, which are in Game values.",
+    light!(0),
+);
+const LIGHT_2: RulesDef = lamp("light-2", "Second light", "", light!(1));
+const LIGHT_3: RulesDef = lamp("light-3", "Third light", "", light!(2));
+const LIGHT_4: RulesDef = lamp(
+    "light-4",
+    "Fourth light",
+    "In most parks it comes from below, for what the grass throws back.",
+    light!(3),
+);
+const LIGHT_ALL: RulesDef = lamp(
+    "light-all",
+    "From all sides",
+    "",
+    &[colour("colour", "Colour", LIGHTS, At::Match(24, 28))],
+);
+
+const FEET: RulesDef = RulesDef {
+    id: "footprints",
+    name: "Footprints",
+    kind: None,
+    item: "Footprints",
+    help: "Whether players leave footprints. In the original game they do in Wario Palace.",
+    code: "",
+    rules: &[
+        RuleDef {
+            unit: "",
+            min: 0.0,
+            max: 1.0,
+            step: 1.0,
+            how: How::Choice(&[(0.0, "No"), (1.0, "Yes")]),
+            ..look(
+                "on",
+                "Footprints",
+                "stadiumFootprintsEnabled",
+                At::Match(0, 1),
+            )
+        },
+        colour(
+            "colour",
+            "Colour",
+            "stadiumFootprintColors",
+            At::Match(0, 3),
+        ),
+    ],
+};
+
+/// What every park has besides the ball.
+pub(super) static LOOK: [RulesDef; 8] = [
+    FOG, SUN, LIGHT_1, LIGHT_2, LIGHT_3, LIGHT_4, LIGHT_ALL, FEET,
+];
+
 /// What holds for a whole kind or park, in the order of `KINDS`.
 pub(super) static RULES: [&[RulesDef]; 7] = [
     &[BOUNCE],
@@ -643,6 +866,7 @@ pub(super) static RULES: [&[RulesDef]; 7] = [
             id: "thwomp-falls",
             name: "All Thwomps",
             kind: Some("thwomps"),
+            item: "",
             help: "For each pitch, every Thwomp gets one of these three speeds.",
             code: "How close a ball has to come, and how long a Thwomp stays down.",
             rules: &[
@@ -655,6 +879,7 @@ pub(super) static RULES: [&[RulesDef]; 7] = [
             id: "fireball-flies",
             name: "All fireballs",
             kind: Some("fireballs"),
+            item: "",
             help: "Each fireball gets one of these three speeds along the ground.",
             code: "How high they fly, and how long they wait.",
             rules: &[
@@ -683,6 +908,7 @@ pub(super) static RULES: [&[RulesDef]; 7] = [
             id: "plant-moves",
             name: "All Piranha Plants",
             kind: Some("plants"),
+            item: "",
             help: "The game picks one of three each time, for how long a plant takes to come out \
                    and for how fast it snaps at the ball.",
             code: "How close a ball has to come, and how often a plant gives a star.",
@@ -736,6 +962,7 @@ pub(super) static RULES: [&[RulesDef]; 7] = [
             id: "klaptrap-slows",
             name: "All Klaptraps",
             kind: Some("klaptraps"),
+            item: "",
             help: "How much of the speed a fielder keeps for each Klaptrap that hangs on.",
             code: "How fast a Klaptrap walks and runs.",
             rules: &[rule(
@@ -752,6 +979,7 @@ pub(super) static RULES: [&[RulesDef]; 7] = [
             id: "pad-bounce",
             name: "Bounce on a ground panel",
             kind: None,
+            item: BALL,
             help: "The same as Ball bounce, for a ball that lands on a ground panel.",
             code: "",
             rules: &[

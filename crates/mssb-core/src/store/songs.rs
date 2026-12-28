@@ -278,6 +278,12 @@ impl Store {
         songmake::with_song(&self.data(e)?, n, &song).map(Some)
     }
 
+    /// The entry's file with song `n` without its notes.
+    pub fn with_silent_song(&self, e: &Entry, n: usize) -> Result<Vec<u8>> {
+        let song = songmake::silent(&self.original_song(e, n)?);
+        songmake::with_song(&self.data(e)?, n, &song)
+    }
+
     /// The entry's file with the imported song in place of song `n`.
     pub fn with_imported_song(
         &self,

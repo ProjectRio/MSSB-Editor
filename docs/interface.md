@@ -270,6 +270,32 @@ and shows them through 8 to 10, and the lightning of Bowser Castle swaps texture
 those three places a copy gets spare textures there, and its own move up. The code is
 `crates/mssb-core/src/park_copy.rs`, and `/api/stadiums/<n>/copy`.
 
+### The look of the park
+
+*Fog, sky and sun*, *Light* and *Footprints* in the list are the park's numbers for these. The
+page doesn't draw them: press Play to see them.
+
+- **Fog** has a colour, and where it starts and is full, in metres from the camera.
+- **The sun** is where the glare is. The light that players stand in, and the way their
+  shadows fall, is the main light under *Light*.
+- **Light** falls on players and on things in the park. The park has its own light in its
+  model. A light has the direction it comes from, 0° for straight out and 90° for right, and
+  its height above the horizon.
+- The lights are for matches. Minigames have rows of their own in `inputParams`, under Game
+  values. The other tables here (`stadiumDrawSettings`, `sunLayers`) have three rows for a
+  park, and a save writes all three.
+
+They are the `LOOK` rules in `crates/mssb-core/src/park_parts/kinds.rs`. *Dugouts* are the two
+places where a team's players come from and run to (`dugoutCoordinates`).
+
+### Music, sounds and menu pictures
+
+These are in the list too. They aren't in the park's files, so each change is saved at once
+and *Restore* is beside it, as on the Music and Sounds pages. The name and the description of
+a park on the select screen are pictures. They share a file with those of the other parks
+(`tex/sky_and_stadium_background_panoramas.dat`), and *Restore* puts back only the one.
+Toy Field isn't on that screen, and has its pictures from the main menu.
+
 ### Walls and ground
 
 *Walls and ground* above the park draws what a ball hits as see-through panels coloured by

@@ -233,6 +233,133 @@ pub struct PropDetail {
     pub banks: Vec<BankRef>,
 }
 
+/// One of a park's pictures in the menus: a texture of `entry`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct MenuPicture {
+    pub entry: u64,
+    pub n: usize,
+    pub label: &'static str,
+    pub width: usize,
+    pub height: usize,
+}
+
+/// What belongs to a park and isn't in its files.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Extras {
+    /// The music that plays there, as a file of the music folder.
+    pub music: &'static str,
+    /// Its group of sounds.
+    pub sounds: Option<u64>,
+    pub pictures: Vec<MenuPicture>,
+}
+
+/// The music by park, as in `streamDescriptors` (`src/main/team_management/character_tables.c`).
+const MUSIC: [&str; 7] = [
+    "mario_01_h.adp",
+    "koopa_h.adp",
+    "wario_h.adp",
+    "yoshi_h.adp",
+    "peach_h.adp",
+    "donkey_h.adp",
+    "toy_h.adp",
+];
+
+/// The group of sounds by park, as in `stadiumSoundGroupIds` (`src/game/sound/m_sound.c`).
+pub const SOUND_GROUPS: [u16; 7] = [42, 43, 44, 52, 2, 1, 6];
+
+const PANORAMAS: &str = "tex/sky_and_stadium_background_panoramas.dat";
+const PREVIEWS: &str = "stadium/previews.dat";
+
+/// (what it is, the file, the number for each park, the size). Toy Field isn't on the stadium
+/// select screen.
+type MenuRow = (&'static str, &'static str, [usize; 6], (usize, usize));
+const MENU: [MenuRow; 8] = [
+    ("Name", PANORAMAS, [6, 14, 15, 16, 17, 18], (200, 24)),
+    (
+        "Name, once picked",
+        PANORAMAS,
+        [0, 1, 2, 3, 4, 5],
+        (160, 22),
+    ),
+    ("Small picture", PANORAMAS, [7, 9, 10, 11, 12, 13], (64, 46)),
+    (
+        "Description",
+        PANORAMAS,
+        [19, 20, 21, 22, 23, 24],
+        (336, 50),
+    ),
+    (
+        "First view",
+        PANORAMAS,
+        [25, 26, 27, 28, 29, 30],
+        (588, 218),
+    ),
+    (
+        "Second view",
+        PANORAMAS,
+        [31, 32, 34, 35, 36, 37],
+        (588, 218),
+    ),
+    (
+        "Third view",
+        PANORAMAS,
+        [38, 33, 39, 40, 41, 42],
+        (588, 218),
+    ),
+    (
+        "Full screen",
+        PREVIEWS,
+        [65, 70, 67, 68, 66, 69],
+        (640, 448),
+    ),
+];
+const TOY_MENU: [(&str, &str, usize, (usize, usize)); 2] = [
+    ("Name in the main menu", PANORAMAS, 53, (156, 21)),
+    ("Main menu picture", PANORAMAS, 63, (357, 302)),
+];
+
+/// The music, sounds and menu pictures of a park.
+pub fn extras(store: &Store, sid: usize) -> Result<Extras> {
+    let rows: Vec<_> = match sid {
+        6 => TOY_MENU.to_vec(),
+        _ => MENU.iter().map(|m| (m.0, m.1, m.2[sid], m.3)).collect(),
+    };
+    let mut pictures = Vec::new();
+    for (label, path, n, size) in rows {
+        let id = store.paths.iter().find(|(_, p)| *p == path).map(|p| *p.0);
+        let Some(e) = id.and_then(|id| store.by_id(id)) else {
+            continue;
+        };
+        let info = store.info(e)?;
+        // another release can have another order
+        let all = info.all_textures();
+        if let Some((_, t)) = all.get(n).filter(|(_, t)| (t.width, t.height) == size) {
+            pictures.push(MenuPicture {
+                entry: e.id,
+                n,
+                label,
+                width: t.width,
+                height: t.height,
+            });
+        }
+    }
+    let groups = zzzz(&store.entries).filter(|e| e.kind == "musyx");
+    let mut sounds = None;
+    for e in groups {
+        let info = store.info(e)?;
+        let group = info.group.as_ref();
+        if group.is_some_and(|g| (g.typ, g.id) == (1, SOUND_GROUPS[sid])) {
+            sounds = Some(e.id);
+            break;
+        }
+    }
+    Ok(Extras {
+        music: MUSIC[sid],
+        sounds,
+        pictures,
+    })
+}
+
 /// The per-park view (Python `detail`).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Detail {

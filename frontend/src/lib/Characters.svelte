@@ -153,11 +153,11 @@
     await app.edited()
     if (openId !== null) await load(openId, false)
   }
-  async function restoreClip(n: number) {
+  async function changeClip(n: number, silent: boolean) {
     voiceNote = null
     try {
-      await api.restoreSound(d!.sounds!.entry, n, false)
-      voiceNote = { text: `Restored ${clipName(n)}`, bad: false }
+      await (silent ? api.silenceSound : api.restoreSound)(d!.sounds!.entry, n, false)
+      voiceNote = { text: silent ? `${clipName(n)} is silent now` : `Restored ${clipName(n)}`, bad: false }
       await app.edited()
       if (openId !== null) await load(openId, false)
     } catch (e: any) { voiceNote = { text: e.message, bad: true } }
@@ -332,7 +332,8 @@
                 <a class="small" href={urls.audioDownload(d.sounds.entry, s.n)}>WAV</a>
                 {#if app.canEdit}
                   <button class="small" onclick={() => { replacing = replacing === s.n ? null : s.n; voiceNote = null }}>Replace…</button>
-                  {#if clipChanged.includes(s.n)}<button class="small" onclick={() => restoreClip(s.n)}>Restore</button>{/if}
+                  <button class="small" onclick={() => changeClip(s.n, true)} title="The game then plays nothing here">Silence</button>
+                  {#if clipChanged.includes(s.n)}<button class="small" onclick={() => changeClip(s.n, false)}>Restore</button>{/if}
                 {/if}
               </div>
             {/each}

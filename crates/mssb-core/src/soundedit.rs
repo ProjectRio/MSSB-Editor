@@ -49,6 +49,15 @@ impl RawSample {
     pub fn loops(&self) -> bool {
         self.fields[3] != 0
     }
+
+    /// The same sample with nothing to hear: as long, and with the same loop.
+    pub fn silent(&self) -> Result<RawSample> {
+        let repeat = self
+            .loops()
+            .then_some((self.fields[2] as usize, self.fields[3] as usize));
+        let length = (self.fields[1] & 0x00FF_FFFF) as usize;
+        new_sample(&vec![0; length], self.rate(), repeat, self)
+    }
 }
 
 /// Where a new sample repeats, in samples: start and length.

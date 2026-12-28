@@ -17,11 +17,16 @@
   const cur = $derived(big === null ? null : d.textures.find(t => t.n === big) ?? null)
   // an added copy, or one made of PNGs, can't be replaced as a whole, but its pictures can
   const canReplace = $derived(app.canEdit && (d.archive === 'ZZZZ.dat' || d.archive === 'added') && app.entries.get(d.id)?.tag !== 'added:built')
-  // the textures of a copy that have a picture of the mod's own
+  // the textures that were replaced
   let own = $state<number[]>([])
   $effect(() => {
     const id = d.id
     void app.version
+    void app.undos
+    if (d.archive === 'ZZZZ.dat' && app.canEdit) {
+      api.changedTextures(id).then(r => { if (id === d.id) own = r.changed }).catch(() => {})
+      return
+    }
     if (app.entries.get(id)?.tag !== 'added:copy') { own = []; return }
     api.added(id).then(a => { if (id === d.id) own = a.pictures.map(p => p[0]) }).catch(() => {})
   })
@@ -46,7 +51,7 @@
   async function restore(n: number) {
     busy = true; note = null
     try {
-      await api.restorePicture(d.id, n)
+      await (d.archive === 'added' ? api.restorePicture(d.id, n) : api.restoreTexture(d.id, n))
       note = { text: "The game's own picture is back.", bad: false }
       await onchanged()
     } catch (e: any) { note = { text: e.message, bad: true } } finally { busy = false }

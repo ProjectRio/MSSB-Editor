@@ -180,6 +180,26 @@ pub fn replace_texture(
     }
     let (pixels, tlut, mut info, size) = encode_texture(t, &rgba, w, h)?;
     info.n = n;
+    // Pictures of a menu often share a palette. This one then gets a palette of its own, or the
+    // others would change with it.
+    let siblings = sec.map_or(&fi.textures, |s| &s.textures);
+    let palette = |o: &Texture| o.tlut_count != 0 && o.tlut_offset == t.tlut_offset;
+    let shared = siblings
+        .iter()
+        .any(|o| palette(o) && o.data_offset != t.data_offset);
+    if tlut.is_some() && shared && stored(data, fi, sec, t)?.1 != tlut.as_deref() {
+        let change = rebase::TextureChange {
+            width: t.width,
+            height: t.height,
+            pixels,
+            tlut,
+            mips: t.mips,
+        };
+        let same = |o: &&Texture| palette(o) && o.data_offset == t.data_offset;
+        let all = siblings.iter().filter(same);
+        let changes = all.map(|o| (o.index, change.clone())).collect();
+        return Ok((rebuilt(data, fi, sec, &changes)?, info));
+    }
     let start = t.abs_data_offset() as i64;
     let room = (size as i64)
         .min(reserved_span(fi, sec, t, t.data_offset))
@@ -241,28 +261,123 @@ fn replace_resized(
         tlut,
         mips,
     };
-    let mut changes = HashMap::new();
-    changes.insert(t.index, change);
+    Ok((rebuilt(data, fi, sec, &one(t, change))?, info))
+}
+
+/// By the number of the texture in its table.
+type Changes = HashMap<usize, rebase::TextureChange>;
+
+fn one(t: &Texture, change: rebase::TextureChange) -> Changes {
+    HashMap::from([(t.index, change)])
+}
+
+/// The file with textures of one table changed and everything around them moved to fit.
+fn rebuilt(
+    data: &[u8],
+    fi: &FileInfo,
+    sec: Option<&Section>,
+    changes: &Changes,
+) -> Result<Vec<u8>> {
     match sec {
         // a bare texture table: the file is the table
-        None => {
-            let table = rebase::rebuild_texture_table(data, 0, &fi.textures, &changes, None)?;
-            Ok((table, info))
-        }
+        None => rebase::rebuild_texture_table(data, 0, &fi.textures, changes, None),
         Some(s) => {
             let table = rebase::rebuild_texture_table(
                 data,
                 s.offset,
                 &s.textures,
-                &changes,
+                changes,
                 Some(s.offset + s.size),
             )?;
             let mut replaced = HashMap::new();
             replaced.insert(s.index, table);
-            let out = rebase::rebuild_container(data, &fi.sections, &replaced)?;
-            Ok((out, info))
+            rebase::rebuild_container(data, &fi.sections, &replaced)
         }
     }
+}
+
+/// The bytes a texture has in its file: its pixels, and its palette.
+fn stored<'a>(
+    data: &'a [u8],
+    fi: &FileInfo,
+    sec: Option<&Section>,
+    t: &Texture,
+) -> Result<(&'a [u8], Option<&'a [u8]>)> {
+    let part = |at: usize, size: usize| {
+        let start = (t.base + at).min(data.len());
+        let room = reserved_span(fi, sec, t, at).max(0) as usize;
+        &data[start..start + size.min(room).min(data.len() - start)]
+    };
+    let mut size = 0;
+    for (w, h) in level_dims(t) {
+        size += gx::encoded_size(t.fmt, w, h)?;
+    }
+    let palette = (t.tlut_count != 0).then(|| part(t.tlut_offset, t.tlut_count * 2));
+    Ok((part(t.data_offset, size), palette))
+}
+
+fn same_shape(a: &Texture, b: &Texture) -> bool {
+    let of = |t: &Texture| (t.width, t.height, t.fmt, t.mips, t.tlut_count, t.tlut_fmt);
+    of(a) == of(b)
+}
+
+/// The numbers of the textures that aren't as in the original file.
+pub fn changed_textures(
+    data: &[u8],
+    fi: &FileInfo,
+    original: &[u8],
+    was: &FileInfo,
+) -> Result<Vec<usize>> {
+    let (now, old) = (fi.all_textures(), was.all_textures());
+    let mut out = Vec::new();
+    for (n, ((s, t), (os, o))) in now.into_iter().zip(old).enumerate() {
+        let (a, pa) = stored(data, fi, s, t)?;
+        let (b, pb) = stored(original, was, os, o)?;
+        // a record can have less room than its last blocks take, and more once a neighbour moved
+        let room = a.len().min(b.len());
+        if !same_shape(t, o) || a[..room] != b[..room] || pa != pb {
+            out.push(n);
+        }
+    }
+    Ok(out)
+}
+
+/// The file with texture `n` as it is in the original, byte for byte.
+pub fn restore_texture(
+    data: &[u8],
+    fi: &FileInfo,
+    original: &[u8],
+    was: &FileInfo,
+    n: usize,
+) -> Result<Vec<u8>> {
+    let (now, old) = (fi.all_textures(), was.all_textures());
+    let (Some(&(sec, t)), Some(&(os, o))) = (now.get(n), old.get(n)) else {
+        bail!("the original file has no texture {n}");
+    };
+    let (pixels, palette) = stored(original, was, os, o)?;
+    if !same_shape(t, o) {
+        if (t.fmt, t.tlut_count) != (o.fmt, o.tlut_count) {
+            bail!("the file was replaced with one that has other textures: restore the whole file");
+        }
+        let change = rebase::TextureChange {
+            width: o.width,
+            height: o.height,
+            pixels: pixels.to_vec(),
+            tlut: palette.map(<[u8]>::to_vec),
+            mips: o.mips,
+        };
+        return rebuilt(data, fi, sec, &one(t, change));
+    }
+    let mut out = data.to_vec();
+    let (here, table) = stored(data, fi, sec, t)?;
+    let len = here.len().min(pixels.len());
+    let at = t.base + t.data_offset;
+    out[at..at + len].copy_from_slice(&pixels[..len]);
+    if let (Some(table), Some(palette)) = (table, palette) {
+        let (at, len) = (t.base + t.tlut_offset, table.len().min(palette.len()));
+        out[at..at + len].copy_from_slice(&palette[..len]);
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

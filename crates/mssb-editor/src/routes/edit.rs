@@ -389,6 +389,25 @@ pub fn post_replace_texture(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
     Resp::json(&Value::Object(out))
 }
 
+pub fn get_changed_textures(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
+    let r = ctx.read();
+    let st = open(ctx, &r)?;
+    let changed = st.changed_textures(entry(st, p.str("id"))?)?;
+    Resp::json(&json!({ "changed": changed }))
+}
+
+pub fn post_restore_texture(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
+    let n = digits_param(p, "n")?;
+    let mut w = ctx.write();
+    let st = w.as_mut().ok_or_else(|| no_game(ctx))?;
+    let id = id_of(st, p.str("id"))?;
+    let Some(data) = st.with_original_texture(entry(st, p.str("id"))?, n)? else {
+        return Err(ApiError::bad("this file is as in the original game"));
+    };
+    let r = replace_all(ctx, st, id, &data, &format!("Restore texture {n} in"))?;
+    Resp::json(&serde_json::to_value(r)?)
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;

@@ -23,11 +23,12 @@ use crate::game::Game;
 use crate::layout::Layout;
 use crate::values::{Change, Choice, Table, Values};
 
+mod dugouts;
 mod fielders;
 mod kinds;
 use kinds::{
-    AimDef, At, Ends, FieldDef, KindDef, Model, RuleDef, RulesDef, Way, With, KINDS, RULES,
-    TOY_LAYOUTS,
+    AimDef, At, Ends, FieldDef, How, KindDef, Model, RuleDef, RulesDef, Way, With, KINDS, LOOK,
+    RULES, TOY_LAYOUTS,
 };
 
 /// How far from home plate a thing can be put. The parks end at about 130.
@@ -108,6 +109,10 @@ pub struct Rule {
     #[serde(flatten)]
     pub number: Number,
     pub value: f64,
+    /// The values it can have, when it is one of a few.
+    pub options: Vec<(f64, &'static str)>,
+    /// Its value is a colour: red, green and blue in one number.
+    pub colour: bool,
 }
 
 /// Numbers that hold for all of a kind, or for the park.
@@ -116,6 +121,8 @@ pub struct Rules {
     pub id: String,
     pub name: String,
     pub kind: Option<String>,
+    /// What the park's own are under in the list.
+    pub item: &'static str,
     pub help: String,
     /// What of it only a change to the code reaches.
     pub code: String,
@@ -357,6 +364,39 @@ fn aim_kept(way: Way, first: f64, spread: f64) -> [f64; 2] {
     }
 }
 
+/// A rule's numbers in the table as the one number that the page has.
+fn shown(how: How, raw: &[f64]) -> f64 {
+    let v = raw[0];
+    match how {
+        How::Plain | How::Choice(_) => v,
+        How::Colour => raw.iter().fold(0.0, |all, v| all * 256.0 + v),
+        How::Times(by, _) => tenths(v * by),
+        How::From => tenths((v / 4096.0 * 360.0 + 180.0).rem_euclid(360.0)),
+        How::Height => tenths(v / 4096.0 * 360.0 - 90.0),
+    }
+}
+
+fn tenths(v: f64) -> f64 {
+    (v * 10.0).round() / 10.0 + 0.0
+}
+
+/// And the other way.
+fn raw(how: How, v: f64, whole: bool) -> Vec<f64> {
+    match how {
+        How::Plain | How::Choice(_) if whole => vec![v.round()],
+        How::Plain | How::Choice(_) => vec![kept(v)],
+        How::Colour => {
+            let v = v.round();
+            let part = |at: f64| (v / at).floor().rem_euclid(256.0);
+            vec![part(65536.0), part(256.0), part(1.0)]
+        }
+        How::Times(by, true) => vec![(v / by).round()],
+        How::Times(by, false) => vec![kept(v / by)],
+        How::From => vec![((v - 180.0) / 360.0 * 4096.0).round().rem_euclid(4096.0)],
+        How::Height => vec![((v + 90.0) / 360.0 * 4096.0).round()],
+    }
+}
+
 fn spread_of(a: &AimDef) -> String {
     format!("{}.spread", a.id)
 }
@@ -513,6 +553,20 @@ fn kinds(sid: usize) -> &'static [KindDef] {
     KINDS.get(sid).copied().unwrap_or(&[])
 }
 
+/// The rules of a park: its own and those of its kinds, and what every park has.
+fn rules(sid: usize) -> impl Iterator<Item = &'static RulesDef> {
+    let own = RULES.get(sid).copied().unwrap_or(&[]);
+    own.iter().chain(&LOOK)
+}
+
+/// How many numbers of the table a rule is.
+fn width(r: &RuleDef) -> usize {
+    match r.how {
+        How::Colour => 3,
+        _ => 1,
+    }
+}
+
 /// Rules with the tables they are in.
 struct NowRules {
     def: &'static RulesDef,
@@ -532,7 +586,11 @@ impl NowRules {
         let now = NowRules { def, grids, sid };
         for r in def.rules {
             let (g, all) = now.cells(r);
-            if all.is_empty() || all.iter().any(|i| *i >= now.grids[g].table.values.len()) {
+            if all.is_empty()
+                || all
+                    .iter()
+                    .any(|i| *i + width(r) > now.grids[g].table.values.len())
+            {
                 return Err(anyhow!("{} has no {}", r.table, r.label));
             }
         }
@@ -549,15 +607,22 @@ impl NowRules {
             At::Park(col, cols) => (self.sid * cols + col..len)
                 .step_by(cols * KINDS.len())
                 .collect(),
+            At::Match(col, cols) => vec![self.sid * cols + col],
         };
         (g, all)
     }
 
-    fn value(&self, r: &RuleDef, original: bool) -> f64 {
+    /// The numbers of a rule in the table. The page has them as one.
+    fn raw(&self, r: &RuleDef, original: bool) -> Vec<f64> {
         let (g, all) = self.cells(r);
         let g = &self.grids[g];
         let rows = if original { &g.original } else { &g.rows };
-        rows[all[0] / g.cols][all[0] % g.cols].value
+        let cells = all[0]..all[0] + width(r);
+        cells.map(|i| rows[i / g.cols][i % g.cols].value).collect()
+    }
+
+    fn value(&self, r: &RuleDef) -> f64 {
+        shown(r.how, &self.raw(r, false))
     }
 
     fn changed(&self) -> bool {
@@ -568,19 +633,19 @@ impl NowRules {
                 let (r, c) = (i / g.cols, i % g.cols);
                 g.rows[r][c].value != g.original[r][c].value
             };
-            all.into_iter().any(differs)
+            all.into_iter().flat_map(|i| i..i + width(r)).any(differs)
         })
     }
 
-    /// The edits that give each rule the value `f` has for it, table by table. None leaves it.
-    fn edits(&self, f: impl Fn(&RuleDef) -> Option<f64>) -> Result<Vec<Edit>> {
+    /// The edits that give each rule the numbers `f` has for it, table by table. None leaves it.
+    fn edits(&self, f: impl Fn(&RuleDef) -> Option<Vec<f64>>) -> Result<Vec<Edit>> {
         let mut rows: Vec<Vec<Row>> = self.grids.iter().map(|g| g.rows.clone()).collect();
         for r in self.def.rules {
             let Some(v) = f(r) else { continue };
             let (g, all) = self.cells(r);
-            for i in all {
+            for (i, v) in all.iter().flat_map(|i| (*i..).zip(&v)) {
                 let cols = self.grids[g].cols;
-                rows[g][i / cols][i % cols] = v.into();
+                rows[g][i / cols][i % cols] = (*v).into();
             }
         }
         let each = self.grids.iter().zip(&rows);
@@ -593,6 +658,11 @@ impl NowRules {
             let Some(r) = self.def.rules.iter().find(|r| r.id == id) else {
                 return edit_error(format!("{} has no {id}", self.def.name));
             };
+            if let How::Choice(all) = r.how {
+                if !all.iter().any(|(o, _)| o == v) {
+                    return edit_error(format!("{} can't be that", self.def.name));
+                }
+            }
             if !(r.min..=r.max).contains(v) {
                 return edit_error(format!(
                     "{}: {} has to be from {} to {}",
@@ -602,8 +672,8 @@ impl NowRules {
         }
         // only what the page changed, because what it was shown can have been rounded
         self.edits(|r| {
-            let v = *d.get(r.id).filter(|v| **v != self.value(r, false))?;
-            Some(if r.step == 1.0 { v.round() } else { kept(v) })
+            let v = *d.get(r.id).filter(|v| **v != self.value(r))?;
+            Some(raw(r.how, v, r.step == 1.0))
         })
     }
 
@@ -617,12 +687,18 @@ impl NowRules {
                 max: r.max,
                 step: r.step,
             },
-            value: self.value(r, false),
+            value: self.value(r),
+            options: match r.how {
+                How::Choice(all) => all.to_vec(),
+                _ => Vec::new(),
+            },
+            colour: matches!(r.how, How::Colour),
         };
         Rules {
             id: self.def.id.into(),
             name: self.def.name.into(),
             kind: self.def.kind.map(Into::into),
+            item: self.def.item,
             help: self.def.help.into(),
             code: self.def.code.into(),
             edit: can_edit(&self.grids, view_only),
@@ -654,24 +730,32 @@ fn edit_of(g: &Grid, rows: &[Row]) -> Result<Option<Edit>> {
 
 /// The rules of a park that this game has the tables of.
 fn read_rules(v: &Values<'_>, sid: usize) -> Vec<NowRules> {
-    let all = RULES.get(sid).copied().unwrap_or(&[]).iter();
+    let all = rules(sid);
     all.filter_map(|d| NowRules::read(v, d, sid).ok()).collect()
 }
 
-fn stamp(all: &[Now], rules: &[NowRules], fielders: &Option<fielders::Now>) -> String {
+fn stamp(
+    all: &[Now],
+    rules: &[NowRules],
+    fielders: &Option<fielders::Now>,
+    dugouts: &Option<dugouts::Now>,
+) -> String {
     let mut b = Vec::new();
     for (n, r) in rules
         .iter()
         .flat_map(|n| n.def.rules.iter().map(move |r| (n, r)))
     {
-        b.extend(n.value(r, false).to_bits().to_be_bytes());
+        for v in n.raw(r, false) {
+            b.extend(v.to_bits().to_be_bytes());
+        }
     }
     for g in all.iter().flat_map(|n| &n.grids) {
         for c in g.rows.iter().flatten() {
             b.extend(c.value.to_bits().to_be_bytes());
         }
     }
-    for v in fielders.iter().flat_map(|f| f.values()) {
+    let fielders = fielders.iter().flat_map(|f| f.values());
+    for v in fielders.chain(dugouts.iter().flat_map(|d| d.values())) {
         b.extend(v.to_bits().to_be_bytes());
     }
     sha1_hex(&b)
@@ -818,9 +902,11 @@ pub fn park(game: &Game, layout: &Layout, sid: usize) -> Result<Park> {
     let each = kinds(sid).iter().zip(&all);
     let rules = read_rules(&v, sid);
     let fielders = fielders::Now::read(&v);
+    let dugouts = dugouts::Now::read(&v, sid);
     let mut kinds: Vec<Kind> = each
         .map(|(k, n)| kind(k, n, view_only))
         .collect::<Result<_>>()?;
+    kinds.extend(dugouts.iter().map(|d| d.kind(view_only)));
     kinds.extend(fielders.iter().flat_map(|f| f.kinds(view_only)));
     Ok(Park {
         kinds,
@@ -834,7 +920,7 @@ pub fn park(game: &Game, layout: &Layout, sid: usize) -> Result<Park> {
             None => Vec::new(),
         },
         points: points(&v),
-        stamp: stamp(&all, &rules, &fielders),
+        stamp: stamp(&all, &rules, &fielders, &dugouts),
         why: None,
     })
 }
@@ -1058,8 +1144,7 @@ fn goes_with(r: &RulesDef, only: &BTreeSet<String>) -> bool {
 /// The tables that a change of these kinds and rules can reach.
 pub fn tables(v: &Values<'_>, sid: usize, only: &BTreeSet<String>) -> Vec<String> {
     let of = kinds(sid).iter().filter(|k| only.contains(k.id));
-    let rules = RULES.get(sid).copied().unwrap_or(&[]).iter();
-    let rules = rules
+    let rules = rules(sid)
         .filter(|r| goes_with(r, only))
         .flat_map(|r| r.rules.iter().map(|r| r.table));
     let mut out: Vec<String> = Vec::new();
@@ -1071,6 +1156,9 @@ pub fn tables(v: &Values<'_>, sid: usize, only: &BTreeSet<String>) -> Vec<String
         if !out.contains(&key) {
             out.push(key);
         }
+    }
+    if only.contains(dugouts::ID) {
+        out.extend(v.key_of(dugouts::TABLE));
     }
     if let Some(f) = fielders::Now::read(v) {
         out.extend(f.tables(only));
@@ -1097,7 +1185,8 @@ pub fn save(game: &Game, layout: &Layout, sid: usize, was: &str, drafts: &Drafts
         let all = read_all(&v, sid)?;
         let rules = read_rules(&v, sid);
         let fielders = fielders::Now::read(&v);
-        if stamp(&all, &rules, &fielders) != was {
+        let dugouts = dugouts::Now::read(&v, sid);
+        if stamp(&all, &rules, &fielders, &dugouts) != was {
             return edit_error("the park has changed since it was opened here, so reload it first");
         }
         let kind = |id: &String| kinds(sid).iter().any(|k| k.id == *id);
@@ -1111,6 +1200,10 @@ pub fn save(game: &Game, layout: &Layout, sid: usize, was: &str, drafts: &Drafts
                     others.remove(id);
                 }
             }
+        }
+        if let (Some(n), Some(d)) = (&dugouts, drafts.kinds.get(dugouts::ID)) {
+            edits.extend(n.wanted(d)?);
+            others.retain(|id, _| *id != dugouts::ID);
         }
         let mut unknown = others.keys().copied();
         let mut unruly = drafts.rules.keys().filter(|id| !rule(id));
@@ -1143,13 +1236,18 @@ pub fn restore(game: &Game, layout: &Layout, sid: usize, only: &BTreeSet<String>
         let v = Values::open(game, layout)?;
         for r in read_rules(&v, sid) {
             if goes_with(r.def, only) {
-                for (key, e) in r.edits(|x| Some(r.value(x, true)))? {
+                for (key, e) in r.edits(|x| Some(r.raw(x, true)))? {
                     edits.push((key, e));
                 }
             }
         }
         if let Some(f) = fielders::Now::read(&v) {
             edits.extend(f.originals(only)?);
+        }
+        if only.contains(dugouts::ID) {
+            if let Some(d) = dugouts::Now::read(&v, sid) {
+                edits.extend(d.originals()?);
+            }
         }
         for k in kinds(sid).iter().filter(|k| only.contains(k.id)) {
             whole.extend(all_tables(k).filter_map(|t| v.key_of(t)));
@@ -1374,11 +1472,13 @@ mod tests {
             min: 0.0,
             max: 20.0,
             step: 0.1,
+            how: How::Plain,
         }];
         static DEF: RulesDef = RulesDef {
             id: "bounce",
             name: "Ball bounce",
             kind: None,
+            item: "",
             help: "",
             code: "",
             rules: &WALL,
@@ -1390,6 +1490,26 @@ mod tests {
         assert_eq!(e[0].1.keys().copied().collect::<Vec<_>>(), [2, 9]);
         assert!(now.wanted(&d(21.0)).is_err());
         assert!(now.wanted(&BTreeMap::from([("roof".into(), 1.0)])).is_err());
+    }
+
+    #[test]
+    fn the_page_has_its_own_numbers() {
+        // the main light of Mario Stadium: from behind home plate on the right, and high
+        assert_eq!(shown(How::From, &[3719.0]), 146.9);
+        assert_eq!(shown(How::Height, &[1775.0]), 66.0);
+        assert_eq!(shown(How::Colour, &[255.0, 128.0, 1.0]), 0xFF8001 as f64);
+        let raw = |how, v| raw(how, v, false);
+        assert_eq!(raw(How::From, 146.9), [3719.0]);
+        assert_eq!(raw(How::From, -213.1), [3719.0]);
+        assert_eq!(raw(How::Height, 66.0), [1775.0]);
+        assert_eq!(raw(How::Colour, 0xFF8001 as f64), [255.0, 128.0, 1.0]);
+        assert_eq!(raw(How::Times(-1.0, false), 250.0), [-250.0]);
+        assert_eq!(raw(How::Times(100.0 / 255.0, true), 50.2), [128.0]);
+        for v in 0..4096 {
+            let v = f64::from(v);
+            let back = |how| super::raw(how, shown(how, &[v]), false)[0];
+            assert!((back(How::From) - v).abs() <= 1.0 && (back(How::Height) - v).abs() <= 1.0);
+        }
     }
 
     #[test]
