@@ -1098,7 +1098,6 @@ fn menu_pictures() {
     // the names share a palette, so the others must keep theirs. The file must not grow either:
     // the game keeps it below its code, which would move
     let peach = get(&places(&one(4, 4, "name"))[0]);
-    let place = get_json("/api/moved");
     let name = of(13, 13, "name");
     let place = get_json("/api/moved");
     let made = picture(111, 18, blue);
