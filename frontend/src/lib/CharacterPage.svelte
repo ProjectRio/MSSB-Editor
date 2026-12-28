@@ -3,7 +3,7 @@
   // Numbers, stats, names and the profile are drafts until Save, which is one step for Undo.
   // Files (models, textures, animations, clips) change at once.
   import { onMount } from 'svelte'
-  import { api, urls, kb, KIND_LABEL, type Can, type CharacterDrafts, type CharacterParts, type EntryDetail, type RosterData, type RosterDetail, type RosterFile, type SlotInfo, type StatRow } from './api'
+  import { api, urls, kb, KIND_LABEL, type Can, type CharacterDrafts, type CharacterParts, type CharacterPicture, type EntryDetail, type RosterData, type RosterDetail, type RosterFile, type SlotInfo, type StatRow } from './api'
   import { app } from './state.svelte'
   import { to, router, setTab } from './router.svelte'
   import { mayGo, register, type Question } from './unsaved.svelte'
@@ -16,6 +16,7 @@
   import Inspector from './Inspector.svelte'
   import ModelViewer from './ModelViewer.svelte'
   import PartList from './PartList.svelte'
+  import PictureGrid from './PictureGrid.svelte'
   import ReplaceAnimation from './ReplaceAnimation.svelte'
   import ReplaceModel from './ReplaceModel.svelte'
   import VoiceClips from './VoiceClips.svelte'
@@ -26,6 +27,7 @@
   let d = $state.raw<RosterDetail | null>(null)
   let parts = $state.raw<CharacterParts | null>(null)
   let stats = $state.raw<RosterData | null>(null)
+  let pictures = $state.raw<CharacterPicture[]>([])
   let busy = $state(false)
   let note = $state('')
   let saveErr = $state('')
@@ -46,11 +48,11 @@
     const my = ++seq
     err = ''
     try {
-      const [x, p] = await Promise.all([api.character(id), api.characterParts(id), loadSlots()])
+      const [x, p, pics] = await Promise.all([api.character(id), api.characterParts(id), api.characterPictures(id), loadSlots()])
       const s = p.stats === null ? null : await api.rosterData(p.stats)
       if (my !== seq) return
       if (!x.variants.some(v => v.slot === slot)) slot = x.slot
-      d = x; parts = p; stats = s
+      d = x; parts = p; stats = s; pictures = pics.pictures
       if (![...x.models, ...x.parts].some(m => m.role === modelRole)) modelRole = x.models[0]?.role ?? ''
     } catch (e: any) { if (my === seq) err = e.message }
   }
@@ -178,9 +180,36 @@
       { id: 'moves', name: 'Animations', items: cats.map(c => { const b = d!.banks.filter(x => (x.category || 'other') === c); return it('anim:' + c, upper(c), b.reduce((n, x) => n + x.playable, 0), { changed: touched(b.map(x => x.entry)) }) }) },
       { id: 'stats', name: 'Stats', items: st },
       { id: 'sounds', name: 'Sounds', items: d.sounds?.samples.length ? [it('voice', 'Voice', `${d.sounds.samples.length} clips`, { changed: touched([d.sounds.entry]) })] : [] },
-      { id: 'menus', name: 'In the menus', items: parts.slots[base]?.name.now || parts.profile ? [it('name', 'Name and profile')] : [] },
+      { id: 'menus', name: 'In the menus', items: [
+        ...(parts.slots[base]?.name.now || parts.profile ? [it('name', 'Name and profile')] : []),
+        ...PICTURES.flatMap(([iid, name]) => { const all = picturesOf(iid); return all.length ? [it(iid, name, all.length, { changed: all.some(p => p.changed) })] : [] }),
+      ] },
       { id: 'files', name: 'Files', items: [it('files', 'Every file', d.files.length)] },
     ].filter(g => g.items.length)
+  })
+
+  // --- the pictures in the menus -------------------------------------------
+  const PICTURES = [['pictures', 'Pictures'], ['captain', 'Captain pictures'], ['teams', 'Teams']]
+  const picturesOf = (item: string) => pictures.filter(p => item === 'pictures' ? p.group === 'colour' && p.slot === slot : p.group === (item === 'teams' ? 'team' : item))
+  const isPictures = $derived(PICTURES.some(([iid]) => iid === picked))
+  const shownPictures = $derived(picturesOf(picked).map(p => ({ ...p, ...p.places[0], help: [p.help, sharedNote(p)].filter(Boolean).join(' ') })))
+  const nameOf = (s: number) => colours.find(v => v.slot === s)?.name ?? `slot ${s}`
+  const sharedNote = (p: CharacterPicture) => p.shared.length ? `The game has just one for ${[p.slot, ...p.shared].map(nameOf).join(' and ')}, so it changes for ${p.shared.length > 1 ? 'all of them' : 'both'}.` : ''
+  async function changePicture(work: () => Promise<string>) {
+    busy = true; note = ''; saveErr = ''
+    try {
+      const text = await work()
+      await app.edited()
+      await load()
+      note = text
+    } catch (e: any) { saveErr = e.message } finally { busy = false }
+  }
+  const replacePicture = (p: CharacterPicture, file: File) => changePicture(async () => {
+    const fd = new FormData()
+    fd.append('file', file)
+    const r = await api.replaceMenuPicture(id, p, fd)
+    const fits = r.source_width === p.width && r.source_height === p.height
+    return `Replaced "${p.label}".` + (fits ? '' : ` Your picture was ${r.source_width}×${r.source_height} and is ${p.width}×${p.height} now.`)
   })
 
   const isHand = (role: string) => !!d?.parts.some(p => p.role === role)
@@ -286,7 +315,11 @@
     textures: ['Textures'], size: ['Size'], general: ['Class, weight, menu bars', 'The bars are only for show, in the menus.'], batting: ['Batting'], pitching: ['Pitching'],
     fielding: ['Fielding and running'], star: ['Star swing and pitch'],
     chemistry: ['Chemistry', '90 and up is good chemistry (♪), 20 and down is bad (✕). The other character has a number for this one too, on their own page.'],
-    voice: ['Voice', 'Every clip the game plays for them.'], name: ['Name and profile'], files: ['Every file', "The files that the game's tables tie to this character."],
+    voice: ['Voice', 'Every clip the game plays for them.'], name: ['Name and profile'],
+    pictures: ['Pictures', 'The game has these as pictures, the name too. Yours is made to fit the size of the game\'s, and see-through parts stay see-through.'],
+    captain: ['Captain pictures', 'What the game shows of them as a captain.'],
+    teams: ['Teams', 'A captain has four teams to choose from. The game has these pictures in two files, and both change.'],
+    files: ['Every file', "The files that the game's tables tie to this character."],
   }
   const title = $derived(picked.startsWith('anim:') ? [upper(picked.slice(5)) + ' animations', ''] : TITLES[picked])
 
@@ -302,6 +335,7 @@
     if (picked === 'textures') return `Only ${colour.name}: each colour has its own.`
     if (picked.startsWith('anim:')) return all + 'these animations.'
     if (picked === 'voice') return all + 'these clips.'
+    if (picked === 'pictures') return `Only ${colour.name}: each colour has its own.`
     return ''
   })
   const oneColour = $derived(many && (ONE.includes(picked) || picked === 'name'))
@@ -347,7 +381,7 @@
     copying = true
   }
   async function reread() { await app.cloned(); filesRead++; await load() }
-  const changed = $derived(copies.length > 0 || !!parts?.changed || touched(d?.files.map(f => f.entry) ?? []))
+  const changed = $derived(copies.length > 0 || !!parts?.changed || pictures.some(p => p.changed) || touched(d?.files.map(f => f.entry) ?? []))
   const RESTORE: Question = { title: 'Restore the character?', save: 'Save first', other: 'Throw away', discard: true }
   async function restore() {
     if (!(await mayGo(RESTORE))) return
@@ -460,6 +494,8 @@
               </tbody>
             </table>
           </div>
+        {:else if isPictures}
+          <div class="files grid"><PictureGrid pictures={shownPictures} who={picked === 'pictures' ? colour?.name ?? d.name : d.name} {busy} onreplace={replacePicture} onrestore={p => changePicture(async () => { await api.restoreMenuPicture(id, p); return `Restored "${p.label}".` })} /></div>
         {:else if model}
           {#key model.entry + ':' + model.section + ':' + app.undos + ':' + filesRead}
             <ModelViewer entry={model.entry} models={model.models} banks={viewerBanks} parts={viewerParts} variants={viewerVariants} fill {variant} bind:bank bind:clip bind:playedBank bind:clipList={clips} {pose} />
@@ -530,7 +566,7 @@
             {@const off = !parts.words.ok}
             {#if off}<p class="small">{parts.words.why}</p>{/if}
             <label class="words">Name <input type="text" value={nameNow('name')} disabled={off} oninput={e => setName('name', e.currentTarget.value)}></label>
-            <p class="dim small">On the stars screens of Challenge mode{many ? `, which have the name of ${d.variants.find(v => v.slot === base)?.name ?? 'the first colour'} for every colour` : ''}. The name on the character select screen is a picture, and sentences have names of their own: those stay.</p>
+            <p class="dim small">On the stars screens of Challenge mode{many ? `, which have the name of ${d.variants.find(v => v.slot === base)?.name ?? 'the first colour'} for every colour` : ''}. The name on the character select screen is a picture, under Pictures, and sentences have names of their own: those stay.</p>
             <label class="words">Name in full <input type="text" value={nameNow('long_name')} disabled={off} oninput={e => setName('long_name', e.currentTarget.value)}></label>
             <p class="dim small">From a second list of names, which tells some colours apart. Where the game shows it isn't known.</p>
             {#if parts.profile}
@@ -586,6 +622,7 @@
   .side.list { padding: 4px; overflow: hidden; }
   .middle { min-width: 0; min-height: 0; border: solid var(--line); border-width: 0 1px; }
   .files { height: 100%; overflow: auto; padding: 6px 8px; }
+  .files.grid { padding: 14px 16px; }
   table { width: 100%; }
   td { padding: 4px 10px; }
   td:nth-last-child(-n+2) { white-space: nowrap; }

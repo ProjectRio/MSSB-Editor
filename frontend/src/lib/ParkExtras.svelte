@@ -4,6 +4,7 @@
   import { api, urls, type EntryDetail, type MenuPicture, type MusicInfo, type ParkExtras } from './api'
   import { app } from './state.svelte'
   import { to } from './router.svelte'
+  import PictureGrid from './PictureGrid.svelte'
   import ReplaceTrack from './ReplaceTrack.svelte'
   import SoundList from './SoundList.svelte'
 
@@ -50,8 +51,7 @@
     const files = [...new Set(extras.pictures.map(p => p.entry))]
     Promise.all(files.map(async f => [f, (await api.changedTextures(f)).changed])).then(all => { changed = Object.fromEntries(all) }, failed)
   })
-  function replace(p: MenuPicture, f: File | undefined) {
-    if (!f) return
+  function replace(p: MenuPicture, f: File) {
     const fd = new FormData()
     fd.append('file', f)
     run(async () => {
@@ -92,22 +92,8 @@
   {:else}
     <h3>Menu pictures</h3>
     <p class="dim small">The names and the description are pictures too, so a new name is a new picture. Yours is made to fit the size of the game's.</p>
-    <div class="pics">
-      {#each extras.pictures as p (p.entry + ':' + p.n)}
-        {@const own = changed[p.entry]?.includes(p.n)}
-        <figure>
-          <div class="checker"><img src={urls.tex(p.entry, p.n) + '&v=' + app.version} alt={p.label} width={p.width} height={p.height}></div>
-          <figcaption>
-            <span class="nm">{p.label} <span class="dim small">{p.width}×{p.height}</span>{#if own} <span class="ok small">replaced</span>{/if}</span>
-            <a class="small" href={urls.tex(p.entry, p.n)} download={`${stadium} - ${p.label}.png`}>PNG</a>
-            {#if app.canEdit}
-              <label class="btn">Replace… <input type="file" accept="image/png,.png" hidden disabled={busy} onchange={e => { const el = e.target as HTMLInputElement; replace(p, el.files?.[0]); el.value = '' }}></label>
-              {#if own}<button class="danger" disabled={busy} onclick={() => run(async () => { await api.restoreTexture(p.entry, p.n); return `Restored "${p.label}".` })}>Restore</button>{/if}
-            {/if}
-          </figcaption>
-        </figure>
-      {/each}
-    </div>
+    <PictureGrid pictures={extras.pictures.map(p => ({ ...p, changed: !!changed[p.entry]?.includes(p.n) }))} who={stadium} {busy} onreplace={replace}
+      onrestore={p => run(async () => { await api.restoreTexture(p.entry, p.n); return `Restored "${p.label}".` })} />
   {/if}
   {#if note}<p class="small {note.bad ? 'warn' : 'ok'}" role="status">{note.text}</p>{/if}
 </div>
@@ -118,10 +104,4 @@
   p { margin: 4px 0 10px; }
   audio { width: 100%; max-width: 560px; height: 34px; }
   .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 8px 0; }
-  .pics { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 14px; }
-  figure { margin: 0; min-width: 0; display: flex; flex-direction: column; justify-content: space-between; gap: 6px; }
-  figure img { display: block; max-width: 100%; height: auto; }
-  .checker { align-self: flex-start; max-width: 100%; }
-  figcaption { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; }
-  .nm { flex: 1; min-width: 110px; }
 </style>

@@ -96,6 +96,11 @@ export interface CharacterParts {
   stats: number | null         // the file that has them
   original_stats: Record<string, Record<string, number>>; changed: boolean
 }
+// A picture of a character in the menus. The game has some of them in two or three files.
+export interface CharacterPicture {
+  slot: number; id: string; label: string; help: string; group: 'colour' | 'captain' | 'team'
+  width: number; height: number; places: { entry: number; n: number }[]; shared: number[]; changed: boolean
+}
 export interface CharacterDrafts {
   slots: Record<string, { values: Record<string, number>; name?: string; long_name?: string }>
   stats: StatChange[]; profile: { title?: string; text?: string } | null
@@ -313,6 +318,9 @@ export const api = {
   character: (id: number) => j<RosterDetail>('/api/roster/' + id),
   characterParts: (id: number) => j<CharacterParts>(`/api/roster/${id}/parts`),
   saveCharacter: (id: number, stamp: string, drafts: CharacterDrafts) => j<CharacterParts>(`/api/roster/${id}/parts`, send({ stamp, ...drafts })),
+  characterPictures: (id: number) => j<{ pictures: CharacterPicture[] }>(`/api/roster/${id}/pictures`),
+  replaceMenuPicture: (id: number, p: CharacterPicture, fd: FormData) => j<{ source_width: number; source_height: number }>(`/api/roster/${id}/picture/${p.slot}/${p.id}/replace`, { method: 'POST', body: fd }),
+  restoreMenuPicture: (id: number, p: CharacterPicture) => j<{ ok: boolean }>(`/api/roster/${id}/picture/${p.slot}/${p.id}/restore`, { method: 'POST' }),
   restoreWholeCharacter: (id: number) => j<CharacterParts>(`/api/roster/${id}/restore`, { method: 'POST' }),
   exportCharacter: (id: number, what: string) => j<{ written: string[]; dest: string }>(`/api/roster/${id}/export?what=${what}`),
   update: (check = false, force = false) => j<UpdateInfo>(`/api/update?${check ? 'check=1' : ''}${force ? '&force=1' : ''}`),
