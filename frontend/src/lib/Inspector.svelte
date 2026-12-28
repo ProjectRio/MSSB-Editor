@@ -97,7 +97,8 @@
             value={key(r) in drafts ? drafts[key(r)] : fmt(r.value)}
             oninput={(e) => typed(r, e.currentTarget.value)}
             onkeydown={(e) => {
-              if (e.key === 'Enter') { commit(r, false); return }
+              // on Tab too: the change can bring up Save, which is where Tab then goes
+              if (e.key === 'Enter' || e.key === 'Tab') { commit(r, false); return }
               arrows(e, r)
             }}
             onchange={() => commit(r, false)}
@@ -139,7 +140,7 @@
   .head { grid-column: 1 / -1; margin-top: 6px; padding-top: 8px; border-top: 1px solid var(--line); }
   .head i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; }
   .field { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 26px; min-width: 0; }
-  .lab { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lab { flex: 1; min-width: 0; overflow-wrap: anywhere; line-height: 1.25; }
   .ctl { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
   .num { width: 70px; padding: 3px 6px; font-size: 13px; text-align: right; }
   .num.bad { border-color: var(--warn); }

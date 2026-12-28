@@ -39,7 +39,10 @@
     .filter(e => step === 'animation' && e.archive === 'ZZZZ.dat' && isObject(e) && !isUnused(e) && !isDebug(e)).map(pick).sort(byName) : people)
 
   const one = $derived(kind === 'characters' ? 'character' : 'stadium')
-  const swap = $derived<Way[]>(canSwap ? [{ name: `Put a copy of a ${one} in another one's place`, about: `No code is needed. The game still has as many ${kind} as before, and Restore brings the old one back.`, run: () => (step = 'swap') }] : [])
+  // first, because it is what most people come for
+  const swap = $derived<Way | null>(kind === 'characters' || kind === 'stadiums'
+    ? { name: `Replace a ${one} with a copy`, about: `Of another ${one}, which you can then change. No code is needed, and Restore brings the old one back.`, run: () => (step = 'swap') } : null)
+  const swapWhy = $derived(canSwap ? '' : app.canEdit ? 'In a code mod, change the character tables in the source instead.' : '')
   const COPY: Record<Kind, [string, string] | null> = {
     characters: ['Copy a model', "A second file like one of a character's models. Its pictures can be changed without changing the original."],
     stadiums: ['Copy a park or its props', "A second file like one of a stadium's. Its pictures can be changed without changing the original."],
@@ -51,7 +54,6 @@
   const model: Way = { name: "A model in the game's format", about: 'Such as the raw file of a model that you replaced with a glTF file.', run: file('model/', 'model', '') }
   const animation: Way = { name: 'Your animation', about: 'A glTF file (.glb), made for the model you pick next.', run: () => (step = 'animation') }
   const list = $derived<Way[]>([
-    ...swap,
     ...(COPY[kind] ? [{ name: COPY[kind]![0], about: COPY[kind]![1], run: () => (step = 'copy') }] : []),
     ...(kind === 'characters' ? [animation, picture, { name: 'Your voice clip', about: 'A WAV, MP3, FLAC or OGG file.', run: file('voice/', 'voice clip', AUDIO) }, model]
       : kind === 'stadiums' ? [picture, model]
@@ -94,13 +96,19 @@
 
 {#snippet nothing()}{/snippet}
 
+{#snippet first(w: Way)}
+  <button class="way" disabled={!canSwap} onclick={w.run}><b>{w.name}</b><span class="dim small">{swapWhy || w.about}</span></button>
+  <p class="dim small under">Brand-new {kind} aren't possible yet.</p>
+{/snippet}
+
 {#if step === 'ways'}
   <div class="scrim">
     <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="add-title" tabindex="-1" bind:this={ways}>
       <h2 id="add-title">Add to {kind}</h2>
       {#if app.canAdd}
-        {#if kind === 'characters' || kind === 'stadiums'}<p class="dim small">This adds a part for your C code to use. The game's list of {kind} stays as it is.</p>{/if}
+        {#if swap}{@render first(swap)}<h3>Parts for your C code</h3>{/if}
       {:else}
+        {#if swap && app.canEdit}{@render first(swap)}<h3>Parts for your C code</h3>{/if}
         {#if old}
           <p>This folder can't take added files yet. Extract your disc into it on <a href={to('settings')} onclick={() => (step = null)}>Game and settings</a>.</p>
         {:else}
@@ -109,7 +117,7 @@
         <p class="dim">{INSTEAD[kind]}{#if !app.canEdit && !old}{' '}This game has to be <a href={to('settings')} onclick={() => (step = null)}>prepared for editing</a> first.{/if}</p>
       {/if}
       <div class="ways">
-        {#each app.canAdd ? list : swap as w}
+        {#each app.canAdd ? list : [] as w}
           <button class="way" onclick={w.run}><b>{w.name}</b><span class="dim small">{w.about}</span></button>
         {/each}
       </div>
@@ -145,8 +153,10 @@
   .dialog { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 18px 20px; width: min(520px, calc(100vw - 40px)); max-height: calc(100vh - 40px); overflow: auto; outline: none; }
   h2 { margin: 0 0 10px; font-size: 16px; }
   p { margin: 0 0 10px; }
+  h3 { margin: 14px 0 8px; font-size: 13px; }
+  .under { margin-top: 6px; }
   .ways { display: flex; flex-direction: column; gap: 8px; }
-  .way { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; white-space: normal; padding: 10px 12px; }
+  .way { display: flex; width: 100%; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; white-space: normal; padding: 10px 12px; }
   .way:hover { border-color: var(--acc); }
   .ways + p { margin: 10px 0 0; }
   .buttons { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
