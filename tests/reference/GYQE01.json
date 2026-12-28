@@ -4446,7 +4446,7 @@
 "naud":0,
 "nsec":0,
 "ntex":0,
-"path":"unreferenced/char/koopa_troopa_red/animsrc_batting",
+"path":"unreferenced/char/koopa_troopa_green/animsrc_batting",
 "size":1071177
 },
 "1145":{
@@ -4461,7 +4461,7 @@
 "naud":0,
 "nsec":0,
 "ntex":0,
-"path":"unreferenced/char/koopa_troopa_red/animsrc_running",
+"path":"unreferenced/char/koopa_troopa_green/animsrc_running",
 "size":635790
 },
 "1146":{
@@ -4476,7 +4476,7 @@
 "naud":0,
 "nsec":0,
 "ntex":0,
-"path":"unreferenced/char/koopa_troopa_red/animsrc_fielding",
+"path":"unreferenced/char/koopa_troopa_green/animsrc_fielding",
 "size":1158573
 },
 "1147":{
@@ -4491,7 +4491,7 @@
 "naud":0,
 "nsec":0,
 "ntex":0,
-"path":"unreferenced/char/koopa_troopa_red/animsrc_pitching",
+"path":"unreferenced/char/koopa_troopa_green/animsrc_pitching",
 "size":665674
 },
 "1148":{
@@ -4506,7 +4506,7 @@
 "naud":0,
 "nsec":0,
 "ntex":0,
-"path":"unreferenced/char/koopa_troopa_red/animsrc_catching",
+"path":"unreferenced/char/koopa_troopa_green/animsrc_catching",
 "size":84739
 },
 "1149":{
@@ -4521,7 +4521,7 @@
 "naud":0,
 "nsec":0,
 "ntex":0,
-"path":"unreferenced/char/koopa_troopa_red/animsrc_reaction",
+"path":"unreferenced/char/koopa_troopa_green/animsrc_reaction",
 "size":609428
 },
 "115":{
@@ -4551,7 +4551,7 @@
 "naud":0,
 "nsec":0,
 "ntex":0,
-"path":"unreferenced/char/koopa_troopa_red/animsrc_batting_2",
+"path":"unreferenced/char/koopa_troopa_green/animsrc_batting_2",
 "size":664101
 },
 "1151":{
@@ -4566,7 +4566,7 @@
 "naud":0,
 "nsec":0,
 "ntex":0,
-"path":"unreferenced/char/koopa_troopa_red/animsrc_batting_3",
+"path":"unreferenced/char/koopa_troopa_green/animsrc_batting_3",
 "size":819042
 },
 "1152":{
@@ -4581,7 +4581,7 @@
 "naud":0,
 "nsec":0,
 "ntex":0,
-"path":"unreferenced/char/koopa_troopa_red/animsrc_running_2",
+"path":"unreferenced/char/koopa_troopa_green/animsrc_running_2",
 "size":509151
 },
 "1153":{
@@ -4596,7 +4596,7 @@
 "naud":0,
 "nsec":0,
 "ntex":0,
-"path":"unreferenced/char/koopa_troopa_red/animsrc_running_3",
+"path":"unreferenced/char/koopa_troopa_green/animsrc_running_3",
 "size":287649
 },
 "1154":{
@@ -4611,7 +4611,7 @@
 "naud":0,
 "nsec":0,
 "ntex":0,
-"path":"unreferenced/char/koopa_troopa_red/animsrc_fielding_2",
+"path":"unreferenced/char/koopa_troopa_green/animsrc_fielding_2",
 "size":742409
 },
 "1155":{
@@ -4626,7 +4626,7 @@
 "naud":0,
 "nsec":0,
 "ntex":0,
-"path":"unreferenced/char/koopa_troopa_red/animsrc_misc",
+"path":"unreferenced/char/koopa_troopa_green/animsrc_misc",
 "size":41098
 },
 "1156":{
@@ -4641,7 +4641,7 @@
 "naud":0,
 "nsec":0,
 "ntex":0,
-"path":"unreferenced/char/koopa_troopa_red/animsrc_reaction_2",
+"path":"unreferenced/char/koopa_troopa_green/animsrc_reaction_2",
 "size":156880
 },
 "1157":{
@@ -4656,7 +4656,7 @@
 "naud":0,
 "nsec":0,
 "ntex":0,
-"path":"unreferenced/char/koopa_troopa_red/animsrc_reaction_3",
+"path":"unreferenced/char/koopa_troopa_green/animsrc_reaction_3",
 "size":425982
 },
 "1158":{
@@ -4671,7 +4671,7 @@
 "naud":0,
 "nsec":0,
 "ntex":0,
-"path":"unreferenced/char/koopa_troopa_red/animsrc_reaction_4",
+"path":"unreferenced/char/koopa_troopa_green/animsrc_reaction_4",
 "size":159662
 },
 "1159":{
@@ -4686,7 +4686,7 @@
 "naud":0,
 "nsec":0,
 "ntex":0,
-"path":"unreferenced/char/koopa_troopa_red/animsrc_pitching_2",
+"path":"unreferenced/char/koopa_troopa_green/animsrc_pitching_2",
 "size":562175
 },
 "116":{
@@ -58441,7 +58441,7 @@
 "naud":0,
 "nsec":5,
 "ntex":20,
-"path":"unreferenced/char/koopa_troopa_red/model",
+"path":"unreferenced/char/koopa_troopa_green/model",
 "sections":[
 [
 0,
@@ -61669,7 +61669,7 @@
 "naud":0,
 "nsec":0,
 "ntex":20,
-"path":"unreferenced/char/koopa_troopa_green/aram_textures",
+"path":"unreferenced/char/koopa_troopa_red/aram_textures",
 "size":34624,
 "textures":[
 [
@@ -67147,7 +67147,7 @@
 "naud":0,
 "nsec":3,
 "ntex":0,
-"path":"unreferenced/char/koopa_troopa_red/hand_l",
+"path":"unreferenced/char/koopa_troopa_green/hand_l",
 "sections":[
 [
 0,
@@ -67188,7 +67188,7 @@
 "naud":0,
 "nsec":3,
 "ntex":0,
-"path":"unreferenced/char/koopa_troopa_red/hand_r",
+"path":"unreferenced/char/koopa_troopa_green/hand_r",
 "sections":[
 [
 0,
@@ -67229,7 +67229,7 @@
 "naud":0,
 "nsec":3,
 "ntex":0,
-"path":"unreferenced/char/koopa_troopa_red/glove_l",
+"path":"unreferenced/char/koopa_troopa_green/glove_l",
 "sections":[
 [
 0,
@@ -67270,7 +67270,7 @@
 "naud":0,
 "nsec":3,
 "ntex":0,
-"path":"unreferenced/char/koopa_troopa_red/glove_r",
+"path":"unreferenced/char/koopa_troopa_green/glove_r",
 "sections":[
 [
 0,
@@ -67302,7 +67302,7 @@
 "naud":0,
 "nsec":0,
 "ntex":0,
-"path":"unreferenced/char/koopa_troopa_red/handpose_batting",
+"path":"unreferenced/char/koopa_troopa_green/handpose_batting",
 "size":292
 },
 "1967":{
@@ -67314,7 +67314,7 @@
 "naud":0,
 "nsec":0,
 "ntex":0,
-"path":"unreferenced/char/koopa_troopa_red/handpose_pitching",
+"path":"unreferenced/char/koopa_troopa_green/handpose_pitching",
 "size":340
 },
 "1968":{
@@ -67326,7 +67326,7 @@
 "naud":0,
 "nsec":0,
 "ntex":0,
-"path":"unreferenced/char/koopa_troopa_red/handpose_catching",
+"path":"unreferenced/char/koopa_troopa_green/handpose_catching",
 "size":220
 },
 "1969":{
@@ -69115,7 +69115,7 @@
 "naud":0,
 "nsec":3,
 "ntex":0,
-"path":"unreferenced/char/koopa_troopa_red/glove_l_2",
+"path":"unreferenced/char/koopa_troopa_green/glove_l_2",
 "sections":[
 [
 0,
@@ -69156,7 +69156,7 @@
 "naud":0,
 "nsec":3,
 "ntex":0,
-"path":"unreferenced/char/koopa_troopa_red/glove_r_2",
+"path":"unreferenced/char/koopa_troopa_green/glove_r_2",
 "sections":[
 [
 0,
@@ -72375,7 +72375,7 @@
 "naud":0,
 "nsec":0,
 "ntex":0,
-"path":"unreferenced/char/koopa_troopa_red/anim_motes",
+"path":"unreferenced/char/koopa_troopa_green/anim_motes",
 "size":38140
 },
 "212":{

@@ -188,7 +188,7 @@ pub const SLOT_NAMES: [&str; SLOTS] = [
     "Bowser",
     "Wario",
     "Waluigi",
-    "Koopa Troopa (red)",
+    "Koopa Troopa (green)",
     "Toad (red)",
     "Boo",
     "Toadette",
@@ -218,7 +218,7 @@ pub const SLOT_NAMES: [&str; SLOTS] = [
     "Dixie Kong",
     "Goomba",
     "Paragoomba",
-    "Koopa Troopa (green)",
+    "Koopa Troopa (red)",
     "Paratroopa (green)",
     "Shy Guy (blue)",
     "Shy Guy (yellow)",
@@ -532,7 +532,7 @@ pub const COMMUNITY_SLOTS: [(&str, usize); 54] = [
     ("Bowser", 9),
     ("Wario", 10),
     ("Waluigi", 11),
-    ("Koopa(R)", 12),
+    ("Koopa(G)", 12),
     ("toad_r", 13),
     ("boo", 14),
     ("toadette", 15),
@@ -562,7 +562,7 @@ pub const COMMUNITY_SLOTS: [(&str, usize); 54] = [
     ("Dixie", 39),
     ("Goomba", 40),
     ("Paragoomba", 41),
-    ("Koopa(G)", 42),
+    ("Koopa(R)", 42),
     ("Paratroopa(G)", 43),
     ("Shy Guy(B)", 44),
     ("Shy Guy(Y)", 45),
@@ -672,6 +672,45 @@ mod tests {
         let sets: std::collections::BTreeSet<u8> =
             SLOT_TEXTURE_SET.iter().flatten().copied().collect();
         assert_eq!(sets.len(), 21);
+    }
+
+    /// The decomp's list of files names each character's model, and the game's name for it holds
+    /// the slot: `char/koopa_troopa_green/model.dat … char/nin12/model0.dat`.
+    #[test]
+    fn slots_are_named_as_in_the_decomp() {
+        let list = include_str!("../../../index/assets_GYQE01.txt");
+        let mut seen = 0;
+        for line in list.lines() {
+            let mut words = line.split_whitespace();
+            let (Some(path), Some(own)) = (words.next(), words.last()) else {
+                continue;
+            };
+            let name = path
+                .strip_prefix("char/")
+                .and_then(|p| p.strip_suffix("/model.dat"));
+            let slot = own
+                .strip_prefix("char/nin")
+                .and_then(|p| p.strip_suffix("/model0.dat"));
+            if let (Some(name), Some(slot)) = (name, slot) {
+                let slot: usize = slot.parse().unwrap();
+                assert_eq!(crate::names::slug(SLOT_NAMES[slot]), name, "slot {slot}");
+                seen += 1;
+            }
+        }
+        assert_eq!(seen, SLOTS);
+        // the short names say the colour with a letter or two
+        for (short, slot) in COMMUNITY_SLOTS {
+            let colour = SLOT_NAMES[slot].split_once(" (").map(|(_, c)| c);
+            let (Some((_, letter)), Some(colour)) = (short.split_once('('), colour) else {
+                continue;
+            };
+            let want = match colour {
+                "black)" => "Bk)".to_string(),
+                "gray)" => "Gy)".to_string(),
+                c => format!("{})", c[..1].to_uppercase()),
+            };
+            assert_eq!(letter, want, "slot {slot}");
+        }
     }
 
     #[test]

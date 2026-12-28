@@ -135,19 +135,29 @@
   const fieldsOf = (item: string) => (parts?.fields ?? []).filter(f => item === 'fielding' ? f.item === 'fielding' || f.item === 'running' : f.item === item)
   const statsIn = (item: string) => item === 'chemistry' ? (stats?.names ?? []).map((_, i) => 'chemistry.' + i) : [...ITEMS[item] ?? [], ...(item === 'fielding' ? ['fielding_flags'] : [])]
 
-  // whether an item has edits that aren't saved, and whether what is saved differs from the disc
-  function standing(item: string): Standing {
-    if (!parts) return {}
-    const mine = (key: string, list: string[]) => list.includes(key.split('|')[1])
-    const f = fieldsOf(item).map(x => x.id), st = statsIn(item)
-    const edited = Object.keys(numbers).some(k => mine(k, f)) || Object.keys(statDrafts).some(k => mine(k, st))
-      || (item === 'name' && Object.keys(names).length + Object.keys(about).length > 0)
-    const differs = Object.entries(parts.slots).some(([s, c]) => f.some(x => c.values[x] !== c.original[x])
-      || st.some(x => { const r = rowOf(+s); return !!r && savedStat(r, x) !== parts!.original_stats[s]?.[x] })
-      || (item === 'name' && (c.name.now !== c.name.original || c.long_name.now !== c.long_name.original)))
-      || (item === 'name' && !!parts.profile && (parts.profile.title.now !== parts.profile.title.original || parts.profile.text.now !== parts.profile.text.original))
-    return { mark: edited ? 'edited' : undefined, changed: differs }
+  // whether an item of one colour has edits that aren't saved
+  function editedIn(item: string, s: number): boolean {
+    const st = statsIn(item)
+    return fieldsOf(item).some(x => `${x.all ? base : s}|${x.id}` in numbers) || st.some(x => `${s}|${x}` in statDrafts)
+      || (item === 'name' && (`${s}|name` in names || `${s}|long_name` in names || Object.keys(about).length > 0))
   }
+  // whether what is saved of one colour differs from the disc
+  function differsIn(item: string, s: number): boolean {
+    const p = parts?.slots[s], r = rowOf(s), about = parts?.profile
+    if (!parts || !p) return false
+    return fieldsOf(item).some(x => { const c = parts!.slots[x.all ? base : s]; return c.values[x.id] !== c.original[x.id] })
+      || (!!r && statsIn(item).some(x => savedStat(r, x) !== parts!.original_stats[s]?.[x]))
+      || (item === 'name' && (p.name.now !== p.name.original || p.long_name.now !== p.long_name.original
+        || (!!about && (about.title.now !== about.title.original || about.text.now !== about.text.original))))
+  }
+  // the colours whose own values differ from the disc: a value that all share isn't one colour's
+  const changedColours = $derived(colours.map(v => v.slot).filter(s => {
+    const p = parts?.slots[s], r = rowOf(s)
+    return !!p && (parts!.fields.some(x => !x.all && p.values[x.id] !== p.original[x.id])
+      || (!!r && [...Object.keys(ITEMS), 'chemistry'].flatMap(statsIn).some(x => savedStat(r, x) !== parts!.original_stats[s]?.[x]))
+      || p.name.now !== p.name.original || p.long_name.now !== p.long_name.original)
+  }))
+  const standing = (item: string): Standing => ({ mark: editedIn(item, slot) ? 'edited' : undefined, changed: differsIn(item, slot) })
   type Standing = { mark?: 'edited'; changed?: boolean }
   const touched = (ids: (number | undefined)[]) => ids.some(i => i !== undefined && app.modified.includes(i))
   const upper = (s: string) => s[0].toUpperCase() + s.slice(1)
@@ -297,11 +307,14 @@
   const oneColour = $derived(many && (ONE.includes(picked) || picked === 'name'))
 
   // the numbers the disc has, as edits
-  const canPutBack = $derived(parts !== null && ['size', ...Object.keys(ITEMS), 'chemistry', 'name'].includes(picked) && !!standing(picked).changed)
+  const canPutBack = $derived(['size', ...Object.keys(ITEMS), 'chemistry', 'name'].includes(picked) && slotsFor(false).some(s => differsIn(picked, s)))
   function putBack() {
-    for (const s of colours.map(v => v.slot)) {
+    for (const s of slotsFor(false)) {
       const c = parts!.slots[s]
-      for (const f of fieldsOf(picked)) if (!f.all || s === base) put(numbers, `${s}|${f.id}`, c.original[f.id], c.values[f.id])
+      for (const f of fieldsOf(picked)) {
+        const at = f.all ? base : s, of = parts!.slots[at]
+        put(numbers, `${at}|${f.id}`, of.original[f.id], of.values[f.id])
+      }
       const r = rowOf(s)
       if (r) for (const f of statsIn(picked)) put(statDrafts, `${s}|${f}`, parts!.original_stats[s][f], savedStat(r, f))
       if (picked === 'name') for (const k of ['name', 'long_name'] as const) put(names, `${s}|${k}`, c[k].original, c[k].now)
@@ -416,7 +429,7 @@
       {#if many}
         <div class="colours" role="group" aria-label="Colour">
           <span class="dim small">Colour</span>
-          {#each colours as v (v.slot)}<button class="chip" class:on={slot === v.slot} aria-pressed={slot === v.slot} onclick={() => (slot = v.slot)}><i style="background:{swatch(v.name)}"></i>{short(v.name)}</button>{/each}
+          {#each colours as v (v.slot)}<button class="chip" class:on={slot === v.slot} aria-pressed={slot === v.slot} onclick={() => (slot = v.slot)}><i style="background:{swatch(v.name)}"></i>{short(v.name)}{#if changedColours.includes(v.slot)}<span class="dot" title="Has changed numbers or names"></span>{/if}</button>{/each}
         </div>
       {/if}
     </div>
