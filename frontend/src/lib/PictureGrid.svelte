@@ -25,7 +25,7 @@
     <figure>
       <div class="checker"><img src={urls.tex(p.entry, p.n) + '&v=' + app.version} alt={p.label} width={p.width} height={p.height}></div>
       <figcaption>
-        <span class="nm">{p.label} <span class="dim small">{p.width}×{p.height}</span>{#if p.changed} <span class="ok small">replaced</span>{/if}</span>
+        <span class="nm">{p.label} <span class="dim small">{p.width}×{p.height}</span>{#if p.changed}{' '}<span class="ok small">replaced</span>{/if}</span>
         <a class="small" href={urls.tex(p.entry, p.n)} download={`${who} - ${p.label}.png`}>PNG</a>
         {#if app.canEdit}
           <label class="btn">Replace… <input type="file" accept="image/png,.png" hidden disabled={busy} onchange={e => chosen(p, e)}></label>

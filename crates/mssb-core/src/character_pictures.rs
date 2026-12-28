@@ -71,7 +71,7 @@ const KINDS: [Kind; 9] = [
     Kind {
         id: "front",
         label: "Face from the front",
-        help: "On the field and in the line-up when you form a team, and in minigames.",
+        help: "In matches, minigames and Challenge mode, and when you form a team.",
         by: By::Slot,
         sets: &[(GLYPHS, 0x83)],
     },
