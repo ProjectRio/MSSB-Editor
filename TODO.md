@@ -23,7 +23,10 @@ sounds, text and numbers of the game can all be changed. What it leaves out is u
   - [ ] Everything else about a stadium on its page: music, sounds, menu pictures, fog, sun,
         lights, footprints and dugouts. Built, and waits for a person's test.
 - [ ] **The character page**, laid out like the stadium's, with everything about a character:
-      also the sizes, bat, menu pictures and names that are elsewhere now.
+  - [ ] Model, bat, textures, sizes, animations, stats, voice, name and profile. Built, and
+        waits for a person's test. A changed size, stat, name and profile were checked in Dolphin.
+  - [ ] Its menu pictures: the name on the select screen, captain pictures, team logos, and the
+        portraits if it can be worked out which is whose.
 - [ ] **Changes from play testing.** Built, and wait for a person's test: moving in the 3D view
       with the mouse, Play that builds first and shows only the game's window, opening on All
       files, *Add…* on the list pages, and one list with all music.

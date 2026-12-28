@@ -1,8 +1,6 @@
 //! The 32 characters: models, variants, equipment, animations, sounds, files
 //! (Python server/routes/roster.py).
 
-use std::collections::BTreeMap;
-
 use mssb_core::character_parts::{self, Drafts};
 use mssb_core::clone::{slot_table, Cloner};
 use mssb_core::config::extract_dir;
@@ -84,10 +82,8 @@ pub fn post_stats(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
 }
 
 #[derive(Deserialize)]
-struct Save {
+struct Stamp {
     stamp: String,
-    #[serde(flatten)]
-    drafts: Drafts,
 }
 
 fn show(st: &Store, cid: usize) -> ApiResult {
@@ -103,23 +99,19 @@ pub fn get_parts(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
 
 /// Saves edits of any of them, as one step for Undo.
 pub fn post_parts(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
-    let body: Save = serde_json::from_slice(&req.body)
-        .map_err(|e| ApiError::bad(format!("bad JSON body: {e}")))?;
+    let bad = |e: serde_json::Error| ApiError::bad(format!("bad JSON body: {e}"));
+    // twice, because serde can't read a map with numbers as keys inside a flattened one
+    let was: Stamp = serde_json::from_slice(&req.body).map_err(bad)?;
+    let drafts: Drafts = serde_json::from_slice(&req.body).map_err(bad)?;
     let cid = character_id(p.str("cid"))?;
     let mut w = ctx.write();
     let st = can_edit(ctx, &mut w)?;
-    let (files, values) =
-        character_parts::save(st, cid, &body.stamp, &body.drafts).map_err(key_error)?;
+    let (files, values) = character_parts::save(st, cid, &was.stamp, &drafts).map_err(key_error)?;
     let what = What::new("Change", roster::name(cid));
     one_step(ctx, &mut w, what.clone(), |w| {
-        change_both(ctx, w, written(files), &values, what)
+        change_both(ctx, w, files, &values, what)
     })?;
     show(can_edit(ctx, &mut w)?, cid)
-}
-
-fn written(files: Vec<(u64, Vec<u8>)>) -> BTreeMap<u64, FileChange> {
-    let write = |(id, data): (u64, Vec<u8>)| (id, FileChange::Write(data.into()));
-    files.into_iter().map(write).collect()
 }
 
 /// Puts everything back that the disc has of this character, in every colour.
@@ -137,8 +129,7 @@ pub fn post_restore(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
         let st = w
             .as_ref()
             .ok_or_else(|| anyhow::Error::new(ctx.no_game()))?;
-        let (files, values) = character_parts::original(st, cid)?;
-        let mut files = written(files);
+        let (mut files, values) = character_parts::original(st, cid)?;
         let edited = st.edited_ids()?;
         for f in &roster::detail(st, cid)?.files {
             if edited.contains(&f.entry) {

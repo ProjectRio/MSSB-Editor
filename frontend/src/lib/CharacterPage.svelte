@@ -517,8 +517,9 @@
             {@const off = !parts.words.ok}
             {#if off}<p class="small">{parts.words.why}</p>{/if}
             <label class="words">Name <input type="text" value={nameNow('name')} disabled={off} oninput={e => setName('name', e.currentTarget.value)}></label>
+            <p class="dim small">On the stars screens of Challenge mode{many ? `, which have the name of ${d.variants.find(v => v.slot === base)?.name ?? 'the first colour'} for every colour` : ''}. The name on the character select screen is a picture, and sentences have names of their own: those stay.</p>
             <label class="words">Name in full <input type="text" value={nameNow('long_name')} disabled={off} oninput={e => setName('long_name', e.currentTarget.value)}></label>
-            <p class="dim small">The game's text has two lists of names. The second tells some colours apart. Names in pictures and inside sentences stay.</p>
+            <p class="dim small">From a second list of names, which tells some colours apart. Where the game shows it isn't known.</p>
             {#if parts.profile}
               <div class="head"><b>Profile</b><p class="dim small">In the Records book.{many ? ` All ${colours.length} colours share it.` : ''}</p></div>
               <label class="words">Heading <input type="text" value={aboutNow('title')} disabled={off} oninput={e => setAbout('title', e.currentTarget.value)}></label>

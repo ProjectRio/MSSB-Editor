@@ -8,7 +8,7 @@ thing is, and never need to know which file it is in:
   **Pictures** (every texture, filtered by owner, with multi-select download),
   **Music**, **Sounds**, **Text** (searchable), **Movies** and **Game values**:
   a gallery or list of each kind. A character's page has its model,
-  animations, colours, voices, stats and files together. A stadium's has the
+  animations, colours, sizes, voices, stats, name and files together. A stadium's has the
   park, its props and how the ball bounces there.
 - **Add…** on Characters, Stadiums, Objects, Pictures, Music and Sounds: puts something
   beside the game's own, as a copy of one of the game's files or from a file of yours. It
@@ -68,18 +68,34 @@ models into the [exports folder](development.md#folders-and-settings).
 
 This page lists the game's 32 characters (`crates/mssb-core/src/roster.rs`, `/api/roster`).
 The game has 54 slots, and the page puts them under the 32 character ids the game itself
-uses, so the five Toads are one entry with five colours. Each character shows:
+uses, so the five Toads are one entry with five colours.
 
-- its model: the slot's pack, the low-detail copy and the ARAM body, with a colour dropdown
-  that draws it with another slot's texture set
-- its hands, gloves and bat
-- the 17 animation banks, by their development file names and what they animate. Click one to
-  play its animations on the model
-- the voice group, with a play button and WAV download per clip
-- every file the tables tie to the character
+A character's page has the model in the middle, its parts in a list on the left, and the
+settings of the selected part on the right:
 
-**Replace with a copy of…** puts another character in its place, see
-[Cloning a character](editing.md#cloning-a-character).
+- **Looks**: the body (also the low-detail copy and the ARAM body), hands and gloves, the bat,
+  the textures, and the sizes
+- **Animations**: the 17 banks, sorted by what they are for. Click an animation to play it on
+  the model
+- **Stats**: the character's row of the stat table, the numbers for fielding and running, and
+  chemistry with the others
+- **Sounds**: the voice clips, each with a play button and a WAV download
+- **In the menus**: the name and the profile in the Records book
+- **Files**: every file the tables tie to the character
+
+The colour is chosen above the model. A line at the top of the settings says whether edits go
+to that colour or to all of them, and a checkbox changes it. A value that more characters or
+colours share says so.
+
+Edits to numbers and texts wait until **Save**, and one save is one step for Undo, also when it
+changes several parts. A new model, texture, animation or voice clip is written at once, as a
+step of its own. **Restore** puts back everything that the disc has of the character, in every
+colour. **Replace…** offers a copy of another character, see
+[Cloning a character](editing.md#cloning-a-character), or your own model.
+
+The name on this page is the one on the stars screens of Challenge mode, which show the first
+colour's name for every colour. The name on the character select screen is a picture, and
+sentences such as the story's have the names written in them (**Text**).
 
 *Download everything* writes the model as glTF and COLLADA with all animations, as OBJ, the
 textures per colour and the voice clips under `extracted/characters/<name>/`.

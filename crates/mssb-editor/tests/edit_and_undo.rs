@@ -481,6 +481,99 @@ fn every_kind_of_edit_can_be_undone() {
     let out = String::from_utf8_lossy(&out).into_owned();
     assert!(status == 400 && out.contains("mound"), "{out}");
 
+    // a character's name, size, stats and profile, for two of its colours, in one step
+    let wizard = "/api/roster/25/parts";
+    let wizard_was = get_json(wizard);
+    let edit = json!({
+        "stamp": wizard_was["stamp"],
+        "slots": {
+            "33": {"values": {"pitch-far": 1.25}, "name": "Bob"},
+            "34": {"values": {"size-match": 2, "reach-up": 2.35, "slide-long": 30},
+                   "long_name": "Bob the Blue"},
+        },
+        "stats": [{"row": 34, "field": "speed", "value": 99},
+                  {"row": 34, "field": "chemistry.0", "value": 100}],
+        "profile": {"title": "Bob", "text": "Not a wizard.\n"},
+    });
+    let made = post(wizard, &edit);
+    let undo = || get_json("/api/undo")["undo"].clone();
+    assert_eq!(undo()["what"], "Change");
+    assert_eq!(undo()["name"], "Magikoopa");
+    let blue = &made["slots"]["34"];
+    assert_eq!(blue["values"]["size-match"], json!(2.0));
+    assert_eq!(blue["values"]["reach-up"], json!(2.35));
+    assert_eq!(blue["values"]["slide-long"], json!(30.0));
+    // one for all colours
+    assert_eq!(blue["values"]["pitch-far"], json!(1.25));
+    assert_eq!(blue["name"]["now"], "Magikoopa");
+    assert_eq!(blue["long_name"]["now"], "Bob the Blue");
+    assert_eq!(made["slots"]["33"]["name"]["now"], "Bob");
+    assert_eq!(made["slots"]["33"]["values"]["size-match"], json!(1.2));
+    assert_eq!(made["profile"]["title"]["now"], "Bob");
+    assert_eq!(made["profile"]["text"]["now"], "Not a wizard.\n");
+    let roster = wizard_was["stats"].as_u64().unwrap();
+    let speed = |row: usize| {
+        let all = get_json(&format!("/api/entry/{roster}/roster"));
+        all["stats"][row]["speed"].clone()
+    };
+    assert_eq!((speed(34), speed(33)), (json!(99), json!(20)));
+    post("/api/undo", &json!({}));
+    assert_eq!(get_json(wizard), wizard_was);
+    post("/api/redo", &json!({}));
+    assert_eq!(get_json(wizard), made);
+    // nothing of an edit is saved when a part of it can't be
+    for wrong in [
+        json!({"slots": {"34": {"values": {"size-match": 9}}}}),
+        json!({"slots": {"34": {"values": {"size-match": 1}, "name": " "}}}),
+        json!({"slots": {"0": {"values": {"size-match": 1}}}}),
+        json!({"stats": [{"row": 0, "field": "speed", "value": 1}]}),
+        json!({"stamp": wizard_was["stamp"], "slots": {"34": {"values": {"size-match": 1}}}}),
+    ] {
+        let mut edit = wrong;
+        if edit["stamp"].is_null() {
+            edit["stamp"] = made["stamp"].clone();
+        }
+        let (status, _) = send("POST", wizard, "", edit.to_string().into());
+        assert_eq!(status, 400, "{edit}");
+        assert_eq!(get_json(wizard), made);
+    }
+    // Restore takes the pictures and a copied character back too, and is one step
+    let files_of = || get_json("/api/roster/25")["files"].clone();
+    post(
+        "/api/characters/clone?source=0&target=35&copy=1",
+        &json!({}),
+    );
+    let model = files_of()[0]["entry"].as_u64().unwrap();
+    let png = picture(64, 64, [200, 40, 40, 255]);
+    uploaded(
+        &format!("/api/entry/{model}/tex/1/replace"),
+        &[],
+        "t.png",
+        &png,
+    );
+    // the files in the order of their numbers, not of their edits
+    let sorted = || {
+        let mut m = modified();
+        for k in ["ids", "edited"] {
+            let ids = m[k].as_array_mut().unwrap();
+            ids.sort_by_key(|i| i.as_u64());
+        }
+        m
+    };
+    let changed = sorted();
+    assert_eq!(changed["clones"].as_array().unwrap().len(), 1);
+    let back = post("/api/roster/25/restore", &json!({}));
+    assert_eq!(back, wizard_was);
+    let left = modified();
+    assert_eq!(left["clones"], json!([]));
+    assert!(!left["ids"].as_array().unwrap().contains(&json!(model)));
+    assert_eq!(undo()["what"], "Restore");
+    post("/api/undo", &json!({}));
+    assert_eq!(sorted(), changed);
+    assert_eq!(get_json(wizard), made);
+    post("/api/redo", &json!({}));
+    assert_eq!(get_json(wizard), wizard_was);
+
     // the light, the fog and the dugouts of one park, in one step
     let palace = "/api/stadiums/2/parts";
     let (palace_was, garden_was) = (get_json(palace), get_json("/api/stadiums/4/parts"));

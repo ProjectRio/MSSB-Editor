@@ -20,6 +20,7 @@ use crate::resident;
 use crate::roster::{character_ids, Character, NoCharacter};
 use crate::store::Store;
 use crate::text::{self, Script};
+use crate::together::Change as FileChange;
 use crate::values::{Change, Table, Values};
 
 const MENU_TEXT: &str = "text/menus.dat";
@@ -404,8 +405,8 @@ pub struct Drafts {
     pub profile: Option<Text2>,
 }
 
-/// New files, and the changed cells of tables.
-pub type Made = (Vec<(u64, Vec<u8>)>, Vec<Edit>);
+/// Changed files, and the changed cells of tables.
+pub type Made = (BTreeMap<u64, FileChange>, Vec<Edit>);
 
 fn character(cid: usize) -> Result<Character> {
     let c = character_ids().into_iter().nth(cid);
@@ -755,7 +756,7 @@ fn rewritten(
     st: &Store,
     s: &Strings,
     changes: &BTreeMap<usize, String>,
-) -> Result<Option<(u64, Vec<u8>)>> {
+) -> Result<Option<(u64, FileChange)>> {
     let differs = |(n, t): &(&usize, &String)| s.now.get(**n) != Some(*t);
     let changes: BTreeMap<usize, String> = changes
         .iter()
@@ -768,9 +769,27 @@ fn rewritten(
     if let Some(why) = st.text_locked()? {
         return edit_error(why);
     }
+    // the disc's own file, when this makes all of its text the disc's again
+    let will = |n: usize| changes.get(&n).or(s.now.get(n));
+    if s.now.len() == s.original.len() && (0..s.now.len()).all(|n| will(n) == s.original.get(n)) {
+        return Ok(Some((s.entry.id, FileChange::Restore)));
+    }
     let new = text::with_strings(&s.data, &changes, st.script())?;
     let new = resident::keep_place(st, s.entry.id, new)?;
-    Ok(Some((s.entry.id, new)))
+    Ok(Some((s.entry.id, FileChange::Write(new.into()))))
+}
+
+/// What makes `new` of the file of stats, if that is a change.
+fn table_file(st: &Store, e: &Entry, new: Vec<u8>) -> Result<Option<(u64, FileChange)>> {
+    if new == *st.data(e)? {
+        return Ok(None);
+    }
+    let change = if new == *st.data(&st.as_it_was(e)?)? {
+        FileChange::Restore
+    } else {
+        FileChange::Write(new.into())
+    };
+    Ok(Some((e.id, change)))
 }
 
 /// What a save writes. `was` is the stamp of what the page showed.
@@ -802,13 +821,10 @@ pub fn save(st: &Store, cid: usize, was: &str, d: &Drafts) -> Result<Made> {
     }
     let edits = cells(&tables, cid, wanted)?;
 
-    let mut files = Vec::new();
+    let mut files = BTreeMap::new();
     if let (Some(e), false) = (stats_entry(st), d.stats.is_empty()) {
-        let now = st.data(&e)?;
-        let new = presets::apply(&now, &d.stats)?;
-        if new != *now {
-            files.push((e.id, new));
-        }
+        let new = presets::apply(&st.data(&e)?, &d.stats)?;
+        files.extend(table_file(st, &e, new)?);
     }
     if let Some(m) = Strings::read(st, MENU_TEXT)? {
         let mut changes = BTreeMap::new();
@@ -856,19 +872,17 @@ pub fn original(st: &Store, cid: usize) -> Result<Made> {
     }
     let edits = cells(&tables, cid, wanted)?;
 
-    let mut files = Vec::new();
+    let mut files = BTreeMap::new();
     if let Some(e) = stats_entry(st) {
-        let (now, was) = (st.data(&e)?, st.data(&st.as_it_was(&e)?)?);
-        let mut new = now.to_vec();
+        let was = st.data(&st.as_it_was(&e)?)?;
+        let mut new = st.data(&e)?.to_vec();
         for &s in &slots {
             let at = s * presets::ROW..(s + 1) * presets::ROW;
             if let (Some(to), Some(from)) = (new.get_mut(at.clone()), was.get(at)) {
                 to.copy_from_slice(from);
             }
         }
-        if new != *now {
-            files.push((e.id, new));
-        }
+        files.extend(table_file(st, &e, new)?);
     }
     let script = st.script();
     let names = slots

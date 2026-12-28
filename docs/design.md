@@ -32,6 +32,6 @@ without breaking the game. Delete depends on what is selected:
 
 ## Pages that don't follow these rules yet
 
-- **Characters:** the page has the model, textures, animations, voice and stats one below
-  another. The bat, sizes, menu pictures and names are elsewhere or can't be changed.
+- **Characters:** the pictures of the menus, such as the name on the select screen and the
+  portraits, are on **Pictures**.
 - **Objects, Pictures, Sounds and Text:** they have lists, and a thing opens its file's page.
