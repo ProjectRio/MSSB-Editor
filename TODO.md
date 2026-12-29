@@ -3,42 +3,19 @@
 What the editor already does is in the [README](README.md) and [docs/](docs/README.md).
 Finished items are taken off this list.
 
-## For v1.0
+## Still to be checked
 
-v1.0 is the next release. In it, the characters, stadiums, objects, pictures, music,
-sounds, text and numbers of the game can all be changed. What it leaves out is under
-[After v1.0](#after-v10).
+These are in v1.0, and work as far as they could be tested without a person.
 
-- [ ] **The stadium editor.** Every asset page is to work like this: the thing in the
-      middle, its parts on the left, the selected part's settings on the right, and the same
-      buttons to add, duplicate, replace, delete and restore. Stadiums come first:
-  - [ ] What stands in a park: move, turn, add, delete. Built, and waits for a person's test.
-  - [ ] How it behaves: ball bounce, Thwomp and fireball speeds, where sandstorms and
-        plants throw the ball, a Klaptrap's area. Built, and waits for a person's test.
-  - [ ] The fence: move it, raise it, change its surface, with the problems shown in the park.
-        Built, and waits for a person's test.
-  - [ ] *Replace with a copy of…*: another park's model, sky, walls and light in this one's
-        place. Built, and waits for a person's test.
-  - [ ] Where the fielders stand. Built and checked in Dolphin, and waits for a person's test.
-  - [ ] Everything else about a stadium on its page: music, sounds, menu pictures, fog, sun,
-        lights, footprints and dugouts. Built, and waits for a person's test.
-- [ ] **The character page**, laid out like the stadium's, with everything about a character:
-  - [ ] Model, bat, textures, sizes, animations, stats, voice, name and profile. Built, and
-        waits for a person's test. A changed size, stat, name and profile were checked in Dolphin.
-  - [ ] Its menu pictures: the name, the portraits, the captain pictures and the team logos.
-        Built, and waits for a person's test. Seen in Dolphin, but for the whole body and the
-        square between scenes of Challenge mode.
-  - [ ] The six captains' artwork of Challenge mode, such as the large picture on the map. It is
-        in pieces, in `tex/captain_artwork_*.dat`, and can be changed on Pictures until then.
-- [ ] **Changes from play testing.** Built, and wait for a person's test: moving in the 3D view
-      with the mouse, Play that builds first and shows only the game's window, opening on All
-      files, *Add…* on the list pages, and one list with all music.
 - [ ] **Songs from a real music program.** The MIDI import works with test files. A song
       exported from Ableton Live still has to be tried in the game.
-- [ ] **A person's test of the packaged app**, with what a script couldn't do: the file
-      dialogs, a music program, the installer.
+- [ ] **The Mac and Linux apps.** They are built with each release, and v1.0's haven't been used
+      by anyone yet.
+- [ ] **A real console.** Everything so far was tried in Dolphin.
+- [ ] Two of a character's menu pictures haven't been seen in the game: the whole body, and the
+      square between scenes of Challenge mode.
 
-## After v1.0
+## Next
 
 - [ ] **New characters to pick**, the main feature of the next version. The first step is to
       find out what it takes: rows in many of the code's tables, a place on the select screen,
@@ -46,6 +23,9 @@ sounds, text and numbers of the game can all be changed. What it leaves out is u
   - [ ] **Bringing a character in from another game**, from a glTF model and sound files of your
         own. The model has to fit the game's skeleton.
 - [ ] **Extra stadiums**, from a copy, beside the game's seven.
+- [ ] **The captains' artwork of Challenge mode** on the character page, such as the large
+      picture on the map. It is in pieces, in `tex/captain_artwork_*.dat`, and can be changed on
+      Pictures until then.
 - [ ] **Stadium changes that need code:** more of a thing than its table holds, things from
       another park, hiding a park's own props.
 - [ ] **Moving the foul lines**, as a code mod. The marks in a park's file aren't enough, see
@@ -96,8 +76,6 @@ sounds, text and numbers of the game can all be changed. What it leaves out is u
 
 - [ ] **Line-up records.** Which menu reads the 48 filled 18-byte records after the stat
       rows, and what the nine 0x0A bytes per record are.
-- [ ] **Camera sets** (`cameraDataFileDescriptor`, 461 KB). The stride guess says 48-byte
-      records; the layout is unread.
 - [ ] The animation event channels other than 0x64 (0x3c, 0x32, 0x28, 0x1e).
 - [ ] **Names still open.** 17 table symbols are placeholders in
       `index/symbol_names.json` ("pending"), such as the three 54-entry menus.rel
