@@ -72,6 +72,7 @@
   let frame = $state(0)
   let loose = 0                   // the frame of a pose track that plays without an animation
   let msg = $state('')
+  let leftOut = $state('')   // the mesh that is too large to draw with the others
   let renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera, controls: OrbitControls
   let root: THREE.Object3D | null = null
   let mixer: THREE.AnimationMixer | null = null
@@ -172,6 +173,7 @@
       seqIdx = -1
       if (mixer && seqOn && seq.length) seqApply(seqT)
       else if (mixer) play(clip)
+      leftOut = ''
       reset()
       msg = `${Math.round(tris).toLocaleString()} triangles` + (g.animations.length ? ` · ${g.animations.length} animations` : '')
     }, undefined, err => { if (my === loads) msg = 'could not load model: ' + err })
@@ -267,6 +269,19 @@
   }
   function seqJump(i: number) { seqSeek(seqFrames.slice(0, i).reduce((a, b) => a + b, 0)) }
   const shortName = (n: string) => n.includes(' / ') ? n.slice(n.indexOf(' / ') + 3) : n
+  // One mesh can be thousands of times as large as the others (the bat of a prototype Bowser),
+  // and would hide them. It isn't drawn then.
+  function leaveOut(root: THREE.Object3D) {
+    const sizes: [THREE.Mesh, number][] = []
+    root.traverse(o => {
+      const m = o as THREE.Mesh
+      if (m.isMesh && !isSky(m)) sizes.push([m, new THREE.Box3().setFromObject(m).getSize(new THREE.Vector3()).length()])
+    })
+    sizes.sort((a, b) => b[1] - a[1])
+    if (sizes.length < 2 || sizes[0][1] < 1000 * sizes[1][1] || !sizes[1][1]) return
+    sizes[0][0].visible = false
+    leftOut = sizes[0][0].name.replace(/_/g, ' ') || 'one part'
+  }
   function reset() {
     if (!root) return
     if (mixer) mixer.update(0)
@@ -274,7 +289,9 @@
     // bounds from the meshes in their current pose plus every bone position, so a rigged
     // character is framed as a whole even when the body is skinned
     const box = new THREE.Box3()
+    if (!leftOut) leaveOut(root)
     root.traverse(o => {
+      if (!o.visible) return
       const m = o as THREE.Mesh
       if (m.isMesh && !(m as THREE.SkinnedMesh).isSkinnedMesh && !isSky(m)) {
         // as it stands: its other shapes can put points far away
@@ -343,7 +360,7 @@
     <option value="dae" title="COLLADA, with the skeleton and the selected animation bank; downloads as a zip, because the document names its textures as files beside it">.dae (zip)</option>
   </select>
   <a class="btn" href={downloadUrl}>Download{whole ? ' (whole scene)' : ''}</a>
-  <span class="dim">{msg}</span>
+  <span class="dim">{msg}{leftOut ? ` · not drawn: "${leftOut}", which is thousands of times as large as the rest` : ''}</span>
 </div>
 {#if clips.length}
   <div class="tools anim">

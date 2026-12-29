@@ -36,6 +36,17 @@ pub(super) fn grip_bones(slot: usize) -> Option<(u16, u16)> {
     found.map(|&(_, left, right)| (left, right))
 }
 
+/// Characters by the names that the makers' clips call them, where it isn't the English one.
+const CLIP_NAMES: [(&str, &str); 1] = [("kuppa", "Bowser")];
+
+/// The character that a clip is named after: `Kuppa_B_swing` is Bowser's.
+fn named_after(clip: &str) -> Option<&'static str> {
+    let first = clip.split('_').next()?.to_lowercase();
+    let made = CLIP_NAMES.iter().find(|n| n.0 == first).map(|n| n.1);
+    let english = chars::SLOT_NAMES.iter().find(|n| names::slug(n) == first);
+    made.or(english.copied())
+}
+
 /// A model that can be animated: a character's, or one of the unused ones.
 #[derive(Debug, Clone)]
 pub struct Body {
@@ -43,6 +54,8 @@ pub struct Body {
     pub section: usize,
     pub name: String,
     pub slot: Option<usize>,
+    /// It has no pictures, so it shows in plain grey.
+    pub plain: bool,
     bones: HashMap<u16, [f64; 4]>,
 }
 
@@ -73,6 +86,9 @@ pub struct Player {
     pub name: String,
     /// It is this character's own, or one that the game uses it for.
     pub own: bool,
+    /// The clips' names say that they were made for it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub named: bool,
     /// An unused model, and not a character of the game.
     pub unused: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -200,6 +216,11 @@ impl Store {
                     let name = slot.map_or(who, |s| chars::SLOT_NAMES[s]);
                     (name.to_string(), slot)
                 }
+                // its largest mesh is called kuppaout1; taiki is the clip it was exported in
+                (_, Some(p)) if p.starts_with("taiki") => (
+                    p.replace("taiki", "Prototype Bowser").replace('_', " "),
+                    None,
+                ),
                 (_, Some(p)) => (format!("Prototype model \"{}\"", p.replace('_', " ")), None),
                 _ => continue,
             };
@@ -215,6 +236,7 @@ impl Store {
                 section: model.section,
                 name,
                 slot,
+                plain: model.textures.is_empty(),
                 bones: numbered.map(|b| (b.id, b.quat)).collect(),
             });
         }
@@ -240,6 +262,7 @@ impl Store {
             section: b.section,
             name: b.name.clone(),
             own,
+            named: false,
             unused: b.slot.is_none(),
             fit: None,
             banks: BTreeMap::new(),
@@ -267,6 +290,10 @@ impl Store {
         let turns = turns(&bank);
         let bodies = self.bodies()?;
         let who = folder(self.path(e)).and_then(slot_of);
+        let mut clips = bank.sequences.iter();
+        let named = clips
+            .find_map(|s| named_after(&s.name))
+            .filter(|_| who.is_none());
         let mut found: Vec<(bool, Fit, &Body)> = bodies
             .iter()
             .map(|b| (who.is_some() && b.slot == who, fit(&turns, &b.bones), b))
@@ -275,8 +302,16 @@ impl Store {
             .filter(|(own, fit, _)| *own || fit.good())
             .collect();
         found.sort_by(|a, b| {
-            (!a.0, a.1.cost())
-                .partial_cmp(&(!b.0, b.1.cost()))
+            let rank = |f: &(bool, Fit, &Body)| {
+                (
+                    !f.0,
+                    Some(f.2.name.as_str()) != named,
+                    f.2.plain,
+                    f.1.cost(),
+                )
+            };
+            rank(a)
+                .partial_cmp(&rank(b))
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
         let mut players = Vec::new();
@@ -288,6 +323,7 @@ impl Store {
             let hands: Vec<String> = hands.into_iter().flatten().collect();
             players.push(Player {
                 fit: Some(fit),
+                named: named == Some(b.name.as_str()),
                 ..self.player(b, own, &hands.join(","))
             });
         }
@@ -470,6 +506,15 @@ mod tests {
         assert!(!fit(&bank, &short).good());
         // a quaternion and its opposite are the same turn
         assert!(degrees(&up, &up.map(|v| -v)) < 1e-6);
+    }
+
+    #[test]
+    fn a_clip_can_name_its_character() {
+        assert_eq!(named_after("Kuppa_B_swing"), Some("Bowser"));
+        assert_eq!(named_after("mario_01"), Some("Mario"));
+        for clip in ["b_05", "f_k_04", "taiki", "test", "B_taiki"] {
+            assert_eq!(named_after(clip), None, "{clip}");
+        }
     }
 
     #[test]

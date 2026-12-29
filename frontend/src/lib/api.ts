@@ -26,7 +26,7 @@ export interface BankInfo { key: string; entry: number; section: number; label: 
 /** What a file is in plain words, and which view shows it. */
 export interface About { view: 'model' | 'textures' | 'audio' | 'songs' | 'movie' | 'text' | 'stats' | 'animation' | 'pose' | 'camera' | 'code' | 'unknown'; line: string }
 /** Who can show an animation or a pose track. `own`: its character, else a stand-in. */
-export interface Player { entry: number; section: number; name: string; own: boolean; unused: boolean; fit?: { missing: number; bones: number; angle: number }; banks?: Record<string, string>; parts: string; grips?: boolean }
+export interface Player { entry: number; section: number; name: string; own: boolean; named?: boolean; unused: boolean; fit?: { missing: number; bones: number; angle: number }; banks?: Record<string, string>; parts: string; grips?: boolean }
 export interface PoseTrack { frames: number; keys: { frame: number; shape: number; weight?: number; hold?: boolean; grip?: boolean }[] }
 export interface Shown { players: Player[]; why?: string; bank?: string; moves?: 'face' | 'hands'; kind?: string; tracks?: { tracks: PoseTrack[]; lists: (number | null)[][]; absent: number }; kinds: string[] }
 export interface CameraKey { frame: number; pos: [number, number, number]; fov?: number; angles?: [number, number] }
@@ -445,10 +445,13 @@ export function friendlyName(e: EntrySummary): string {
     const name = park[2].split('_').map(w => w === 'dk' ? 'DK' : w[0].toUpperCase() + w.slice(1)).join(' ').replace(/^(Bowser|Wario|Peach|Yoshi)s?(?= )/, park[2].startsWith('bowsers') ? "Bowser's" : '$1')
     return name + (park[1] ? ' - props' : '') + (park[3] ? ` (${park[3] === 'minigame' ? 'minigames' : 'practice'})` : '')
   }
+  const bowser = /^unreferenced\/proto\/taiki(?:_(\d+))?/.exec(e.path)
+  if (bowser) return 'Prototype Bowser' + (bowser[1] ? ` ${bowser[1]}` : '')
   const proto = /^unreferenced\/proto\/anim_([a-z_]*?)_?(\d*)$/.exec(e.path)
-  if (proto) return `Prototype ${proto[1].replace(/_/g, ' ')} animations`.replace('  ', ' ') + ` ${proto[2] || 1}`
+  if (proto && !(proto[1] === '' && e.known)) return `Prototype ${proto[1].replace(/_/g, ' ')} animations`.replace('  ', ' ') + ` ${proto[2] || 1}`
   const face = /^(\w+)\/.*handpose_event_set_(\d+)(_copy)?/.exec(e.path)
   if (face) return `Face track ${+face[2]}` + (face[3] ? ' (unused copy)' : face[1] === 'aram' ? ' (ARAM)' : '')
+  if (e.path.startsWith('unreferenced/proto/anim') && e.known) return e.known.replace(/ \(.*$/, '')
   // some notes run on in brackets; the file's page shows them whole
   let n = catalogNames[String(e.id)] || e.known
   const moves = /\/anim_([a-z_]+?)(?:_\d+)?(?:\.dat)?$/.exec(e.path)

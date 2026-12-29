@@ -29,6 +29,7 @@
     api.entry(p.entry).then(d => { if (p === player) model = d }).catch(e => { if (p === player) note = e.message })
   })
   const key = $derived(play?.bank ?? '')
+  const meant = $derived(play?.players.find(p => p.named))
   const ownOnes = $derived(play?.players.some(p => p.own))
   async function changed() { await onchanged(); loads++ }
 </script>
@@ -40,12 +41,14 @@
   <div class="row who">
     <label>Played on
       <select bind:value={who}>
-        {#each play.players as p, i}<option value={i}>{p.name}{p.own ? '' : ' (stand-in)'}</option>{/each}
+        {#each play.players as p, i}<option value={i}>{p.name}{p.own || p.named ? '' : ' (stand-in)'}</option>{/each}
       </select></label>
     <a class="small" href={to('file', player.entry)}>Open this model</a>
   </div>
-  {#if !player.own}
-    <p class="guide small">{player.name} is a stand-in. {ownOnes ? 'The animations are of another character, whose skeleton is like this one.' : "Nothing says whom these animations were made for, so this is the model whose skeleton fits them best. Every model in the list has all the bones that they move."}</p>
+  {#if player.named}
+    <p class="guide small">The names of the animations say that they were made for {player.name}. The game's own {player.name} plays them here.</p>
+  {:else if !player.own}
+    <p class="guide small">{player.name} is a stand-in. {ownOnes || meant ? `The animations are ${meant ? `made for ${meant.name}` : 'of another character'}, whose skeleton is like this one.` : "Nothing says whom these animations were made for, so this is the model whose skeleton fits them best. Every model in the list has all the bones that they move."}</p>
   {/if}
   {#if model && model.id === player.entry}
     {#key `${entry} ${player.entry} ${loads} ${app.undos}`}

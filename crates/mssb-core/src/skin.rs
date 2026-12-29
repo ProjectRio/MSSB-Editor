@@ -35,6 +35,9 @@ const LINE: usize = 32;
 /// The size of a point with its normal.
 const POINT: usize = 12;
 const HEADER: usize = 0x24;
+/// The number format of floats, and the size of a point with its normal in it.
+const FLOATS: u8 = 0x40;
+const FLOAT_POINT: usize = 24;
 const SINGLE: usize = 0x40;
 const DOUBLE: usize = 0x74;
 const ADDED: usize = 0x44;
@@ -87,6 +90,16 @@ pub struct Skin {
 
 /// Whether a file's section is a skin. Morph files (see `morph.rs`) start much like one.
 pub fn is_skin(data: &[u8], base: usize) -> bool {
+    data.get(base + 6).is_some_and(|b| (1..=16).contains(b)) && has_lists(data, base)
+}
+
+/// Whether a section is a skin whose points are floats. Only a prototype of Bowser has one, and
+/// the game's code can't read it.
+pub fn is_float_skin(data: &[u8], base: usize) -> bool {
+    data.get(base + 6..base + 8) == Some(&[0, FLOATS]) && has_lists(data, base)
+}
+
+fn has_lists(data: &[u8], base: usize) -> bool {
     let Some(h) = data.get(base..).and_then(|d| d.first_chunk::<HEADER>()) else {
         return false;
     };
@@ -94,7 +107,7 @@ pub fn is_skin(data: &[u8], base: usize) -> bool {
     let at = |at: usize| u32::from_be_bytes([h[at], h[at + 1], h[at + 2], h[at + 3]]);
     let total = count(0) + count(2) + count(4);
     let first = if count(0) == 0 { at(0xC) } else { at(8) };
-    first as usize == HEADER && (1..=16).contains(&h[6]) && total > 0 && total < 4096
+    first as usize == HEADER && total > 0 && total < 4096
 }
 
 struct Reader<'a>(&'a [u8]);
@@ -316,6 +329,57 @@ impl Skin {
         }
         out
     }
+}
+
+/// The weights of a skin whose points are floats, as `Skin::weights` gives them.
+pub fn float_weights(section: &[u8]) -> Result<BTreeMap<usize, Vec<(u16, u16)>>> {
+    ensure!(
+        is_float_skin(section, 0),
+        "this is not a skin made of floats"
+    );
+    let r = Reader(section);
+    let place = |to: usize, skip: u8| {
+        let at = to + usize::from(skip);
+        ensure!(
+            at.is_multiple_of(FLOAT_POINT),
+            "a run of the skin starts inside a point"
+        );
+        Ok(at / FLOAT_POINT)
+    };
+    let mut out = Skin::default();
+    for i in 0..usize::from(r.u16(0)?) {
+        let rec = r.u32(8)? + SINGLE * i + 0x30;
+        out.singles.push(Single {
+            bone: r.u16(rec + 8)?,
+            first: place(r.u32(rec + 4)?, r.bytes(rec + 12, 1)?[0])?,
+            count: r.u16(rec + 10)?.into(),
+        });
+    }
+    for i in 0..usize::from(r.u16(2)?) {
+        let rec = r.u32(0xC)? + DOUBLE * i + 0x60;
+        let weights = r.bytes(r.u32(rec + 4)?, 2 * usize::from(r.u16(rec + 16)?))?;
+        out.doubles.push(Double {
+            bones: [r.u16(rec + 12)?, r.u16(rec + 14)?],
+            first: place(r.u32(rec + 8)?, r.bytes(rec + 18, 1)?[0])?,
+            weights: weights.as_chunks::<2>().0.to_vec(),
+        });
+    }
+    for i in 0..usize::from(r.u16(4)?) {
+        let rec = r.u32(0x10)? + ADDED * i + 0x30;
+        let count = usize::from(r.u16(rec + 18)?);
+        let base = place(r.u32(rec + 8)?, 0)?;
+        let mut numbers = r.u16s(r.u32(rec + 4)?, count)?;
+        for n in &mut numbers {
+            *n = u16::try_from(usize::from(*n) + base)?;
+        }
+        out.added.push(Added {
+            bone: r.u16(rec + 16)?,
+            numbers,
+            weights: r.bytes(r.u32(rec + 12)?, count)?.to_vec(),
+            points: Vec::new(),
+        });
+    }
+    Ok(out.weights())
 }
 
 /// For each point that a skin moves, its bones and how much of the point moves with each. That

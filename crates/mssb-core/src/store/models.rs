@@ -815,7 +815,25 @@ impl Store {
 
     /// The bone weights of the body mesh in GeoPalette `section`.
     pub fn skin_weights(&self, e: &Entry, section: usize) -> Result<Option<SkinWeights>> {
-        Ok(self.skin(e, section)?.map(|s| skin::four(&s.weights())))
+        if let Some(s) = self.skin(e, section)? {
+            return Ok(Some(skin::four(&s.weights())));
+        }
+        let data = self.data(e)?;
+        let Some(s) = self.float_skin(e)? else {
+            return Ok(None);
+        };
+        let all = skin::float_weights(span(&data, s.offset, s.offset + s.size))?;
+        Ok(Some(skin::four(&all)))
+    }
+
+    /// The skin made of floats of a file with one model.
+    fn float_skin(&self, e: &Entry) -> Result<Option<Section>> {
+        let data = self.data(e)?;
+        let fi = self.info(e)?;
+        let models = fi.sections.iter().filter(|s| s.kind == "geopalette");
+        let mut skins = fi.sections.iter().filter(|s| s.kind == "unknown");
+        let found = skins.find(|s| skin::is_float_skin(&data, s.offset));
+        Ok(found.filter(|_| models.count() == 1).cloned())
     }
 
     /// Animation banks usable with this entry's skeleton: ANIM sections in the
@@ -1360,6 +1378,7 @@ impl Store {
         Ok(ModelOpts {
             rig: opts.rig
                 || self.skin_section(e, section)?.is_some()
+                || self.float_skin(e)?.is_some()
                 || self.morph_section(e, section)?.is_some(),
             ..opts.clone()
         })
