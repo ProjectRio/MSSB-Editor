@@ -227,6 +227,33 @@ pub fn replace_texture(
     Ok((out, info))
 }
 
+/// Like [`replace_texture`] at the size the texture has, but with the palette it has: each pixel
+/// gets the nearest colour of that. The file keeps its size, also when others use the palette.
+pub fn replace_in_palette(
+    data: &[u8],
+    fi: &FileInfo,
+    n: usize,
+    image_png: &[u8],
+) -> Result<(Vec<u8>, (usize, usize))> {
+    let texs = fi.all_textures();
+    let &(sec, t) = texs.get(n).ok_or_else(|| anyhow!("no texture {n}"))?;
+    let (here, Some(palette)) = stored(data, fi, sec, t)? else {
+        bail!("texture {n} has no palette");
+    };
+    if t.mips != 0 {
+        bail!("texture {n} has smaller levels");
+    }
+    let (w, h, rgba) = image::read_png(image_png).map_err(|e| anyhow!("{e}"))?;
+    let palette = gx::decode_tlut(palette, t.tlut_fmt, t.tlut_count)?;
+    let rgba = image::resize(&rgba, w, h, t.width, t.height)?;
+    let pixels = gx::encode(t.fmt, t.width, t.height, &rgba, Some(&palette))?;
+    let len = here.len().min(pixels.len());
+    let at = t.abs_data_offset();
+    let mut out = data.to_vec();
+    out[at..at + len].copy_from_slice(&pixels[..len]);
+    Ok((out, (w, h)))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn replace_resized(
     data: &[u8],
@@ -340,6 +367,34 @@ pub fn changed_textures(
         }
     }
     Ok(out)
+}
+
+/// Whether the file has nothing that the original doesn't: at most its textures lie elsewhere in
+/// it. That is what is left of a palette that was split once every picture is back.
+pub fn only_moved(data: &[u8], fi: &FileInfo, original: &[u8], was: &FileInfo) -> Result<bool> {
+    let (now, old) = (fi.all_textures(), was.all_textures());
+    if now.is_empty() || now.len() != old.len() || fi.sections.len() != was.sections.len() {
+        return Ok(false);
+    }
+    let settings = |t: &Texture| (t.flags, t.lod_bias.to_bits());
+    if now
+        .iter()
+        .zip(&old)
+        .any(|(a, b)| settings(a.1) != settings(b.1))
+    {
+        return Ok(false);
+    }
+    // a section ends where the next one starts, so it can have more padding
+    fn bytes<'a>(data: &'a [u8], s: &Section) -> &'a [u8] {
+        let all = &data[s.offset.min(data.len())..(s.offset + s.size).min(data.len())];
+        &all[..all.iter().rposition(|&b| b != 0).map_or(0, |i| i + 1)]
+    }
+    let mut both = fi.sections.iter().zip(&was.sections);
+    let same = both.all(|(a, b)| {
+        a.textures.len() == b.textures.len()
+            && (!a.textures.is_empty() || bytes(data, a) == bytes(original, b))
+    });
+    Ok(same && changed_textures(data, fi, original, was)?.is_empty())
 }
 
 /// The file with texture `n` as it is in the original, byte for byte.

@@ -6,6 +6,7 @@
 
 use std::path::PathBuf;
 
+use mssb_core::character_pictures;
 use mssb_core::game::Game;
 use mssb_core::park_parts;
 use mssb_core::store::Store;
@@ -60,5 +61,47 @@ fn the_source_says_what_the_disc_holds() {
                 assert!(n > 0 && n >= k.min && n <= k.max, "{release}: {n} {}", k.id);
             }
         }
+        menu_pictures(&st, release);
     }
+}
+
+/// Every character has its pictures, and no two pictures are the same texture.
+fn menu_pictures(st: &Store, release: &str) {
+    let mut places = std::collections::BTreeSet::new();
+    let mut count = std::collections::BTreeMap::new();
+    for cid in 0..32 {
+        for p in character_pictures::pictures(st, cid).unwrap() {
+            let at = format!("{release}: slot {} {}", p.slot, p.id);
+            assert!(!p.changed, "{at}");
+            let sizes: &[(usize, usize)] = match p.id.as_str() {
+                // the Japanese names are narrower
+                "name" => &[(111, 18), (102, 18)],
+                "front" => &[(52, 60)],
+                "side" => &[(50, 50)],
+                "captain" => &[(299, 229)],
+                "captain-name" => &[(135, 22)],
+                "star-pitch" => &[(160, 74)],
+                "coin" => &[(44, 43)],
+                "square" => &[(149, 149)],
+                id if id.ends_with("-logo") => &[(153, 54)],
+                id if id.ends_with("-emblem") => &[(90, 90)],
+                id if id.ends_with("-line") => &[(250, 26)],
+                // each body has a size of its own
+                _ => &[],
+            };
+            let own = (p.width, p.height);
+            assert!(sizes.is_empty() || sizes.contains(&own), "{at}: {own:?}");
+            for x in p.places {
+                assert!(places.insert(x), "{at}: {x:?} is another one's too");
+                *count.entry(p.group).or_insert(0) += 1;
+            }
+        }
+    }
+    // the side faces are in two files, and those of the first colours in a third
+    let all = [
+        ("captain", 4 * 12 + 6),
+        ("colour", 5 * 54 + 32),
+        ("team", 2 * 12 * 12),
+    ];
+    assert_eq!(count.into_iter().collect::<Vec<_>>(), all, "{release}");
 }

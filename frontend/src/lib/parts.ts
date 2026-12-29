@@ -21,3 +21,6 @@ export type Row =
   | { kind: 'colour'; id: string; label: string; value: number; can: Can; set: (v: number) => void }   // red, green and blue in one number
   | { kind: 'text'; id: string; label: string; value: string }
   | { kind: 'head'; id: string; label: string; colour?: string; note?: string; warn?: string; code?: string }   // starts a group; code: what of it only a code mod changes
+
+// A picture of the menus, as PictureGrid shows it.
+export interface GridPicture { entry: number; n: number; label: string; width: number; height: number; changed: boolean; help?: string }

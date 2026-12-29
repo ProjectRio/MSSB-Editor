@@ -70,6 +70,15 @@ pub fn restoring(st: &Store, id: u64) -> Result<BTreeMap<u64, Change>> {
     Ok(ids.into_iter().map(|i| (i, Change::Restore)).collect())
 }
 
+/// The changes that put these textures of a file back. Empty when it is as in the original.
+pub fn restoring_textures(st: &Store, id: u64, which: &[usize]) -> Result<BTreeMap<u64, Change>> {
+    match st.with_original_textures(st.get(&id.to_string())?, which)? {
+        Some(Change::Write(new)) => replacing(st, &[(id, new.to_vec())]),
+        Some(Change::Restore) => restoring(st, id),
+        None => Ok(BTreeMap::new()),
+    }
+}
+
 /// Replaces one file and its identical copies.
 pub fn replace(st: &mut Store, id: u64, data: &[u8]) -> Result<(Replaced, Done)> {
     if st.added.contains_key(&id) {

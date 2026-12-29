@@ -80,7 +80,7 @@ settings of the selected part on the right:
 - **Stats**: the character's row of the stat table, the numbers for fielding and running, and
   chemistry with the others
 - **Sounds**: the voice clips, each with a play button and a WAV download
-- **In the menus**: the name and the profile in the Records book
+- **In the menus**: the name and the profile in the Records book, and the pictures
 - **Files**: every file the tables tie to the character
 
 The colour is chosen above the model. A line at the top of the settings says whether edits go
@@ -94,11 +94,29 @@ colour. **Replace…** offers a copy of another character, see
 [Cloning a character](editing.md#cloning-a-character), or your own model.
 
 The name on this page is the one on the stars screens of Challenge mode, which show the first
-colour's name for every colour. The name on the character select screen is a picture, and
+colour's name for every colour. The name where players are chosen is a picture, and
 sentences such as the story's have the names written in them (**Text**).
 
 *Download everything* writes the model as glTF and COLLADA with all animations, as OBJ, the
 textures per colour and the voice clips under `extracted/characters/<name>/`.
+
+### A character's pictures in the menus
+
+They are in files that all characters share. The game sets an element of the file's layout to
+the frame with the character's number, so the layout says whose picture is whose
+(`crates/mssb-core/src/menu_layout.rs`, `character_pictures.rs`):
+
+- **Pictures**: for each colour the name, a face from the front, one from the side, and the
+  whole body
+- **Captain pictures**: what the twelve captains have besides, such as the star pitch
+- **Teams**: the logo, the emblem and the name of each captain's four teams
+
+The game has the side faces and the team pictures in two or three files. A new one goes in all
+of them, as one step for Undo. A new picture is made to fit the size of the old one.
+
+The names stay white, because the game colours them. They all share a palette, in a file that
+the game keeps in memory below its code. With palettes of their own the file would grow and
+move the code, and Project Rio's codes only work where it was.
 
 ### Where the bat is
 

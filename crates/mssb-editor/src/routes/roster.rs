@@ -1,7 +1,10 @@
 //! The 32 characters: models, variants, equipment, animations, sounds, files
 //! (Python server/routes/roster.py).
 
+use mssb_core::change;
 use mssb_core::character_parts::{self, Drafts};
+use mssb_core::character_pictures::{self, Picture};
+use mssb_core::chars;
 use mssb_core::clone::{slot_table, Cloner};
 use mssb_core::config::extract_dir;
 use mssb_core::edit::Editor;
@@ -12,9 +15,11 @@ use mssb_core::together::Change as FileChange;
 use serde::Deserialize;
 use serde_json::json;
 
-use super::edit::{can_edit, change_both, id_of, no_game, one_step, replace_all};
+use super::edit::{
+    can_edit, change_all, change_both, id_of, no_game, one_step, payload, replace_all,
+};
 use super::sounds::{is_demo, name_effects};
-use super::{arg, entry, open};
+use super::{arg, digits_param, entry, open};
 use crate::ctx::{Ctx, StoreWrite};
 use crate::http::{ApiError, ApiResult, Params, Req, Resp};
 use crate::undo::{self, What};
@@ -130,6 +135,7 @@ pub fn post_restore(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
             .as_ref()
             .ok_or_else(|| anyhow::Error::new(ctx.no_game()))?;
         let (mut files, values) = character_parts::original(st, cid)?;
+        files.extend(character_pictures::original(st, cid)?);
         let edited = st.edited_ids()?;
         for f in &roster::detail(st, cid)?.files {
             if edited.contains(&f.entry) {
@@ -139,6 +145,48 @@ pub fn post_restore(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
         change_both(ctx, w, files, &values, what.clone())
     })?;
     show(can_edit(ctx, &mut w)?, cid)
+}
+
+/// The character's pictures in the menus, in every colour.
+pub fn get_pictures(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
+    let cid = character_id(p.str("cid"))?;
+    let r = ctx.read();
+    let all = character_pictures::pictures(open(ctx, &r)?, cid).map_err(key_error)?;
+    Resp::json(&json!({ "pictures": all }))
+}
+
+fn what_picture(what: &str, p: &Picture) -> What {
+    What::new(
+        format!("{what} \"{}\" of", p.label),
+        chars::SLOT_NAMES[p.slot],
+    )
+}
+
+/// Replaces one picture with a PNG, in every file that has it.
+pub fn post_picture(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
+    let (cid, slot) = (character_id(p.str("cid"))?, digits_param(p, "slot")?);
+    let png = payload(&req.form()?)?;
+    let mut w = ctx.write();
+    let st = can_edit(ctx, &mut w)?;
+    let made = character_pictures::replace(st, cid, slot, p.str("pic"), &png)
+        .map_err(|e| ApiError::bad(format!("{e:#}")))?;
+    let changes = change::replacing(st, &made.files)?;
+    change_all(ctx, st, changes, what_picture("Replace", &made.picture))?;
+    let (width, height) = made.source;
+    Resp::json(&json!({ "source_width": width, "source_height": height }))
+}
+
+pub fn post_restore_picture(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
+    let (cid, slot) = (character_id(p.str("cid"))?, digits_param(p, "slot")?);
+    let mut w = ctx.write();
+    let st = can_edit(ctx, &mut w)?;
+    let (picture, files) = character_pictures::restore(st, cid, slot, p.str("pic"))
+        .map_err(|e| ApiError::bad(format!("{e:#}")))?;
+    if files.is_empty() {
+        return Err(ApiError::bad("this picture is as in the original game"));
+    }
+    change_all(ctx, st, files, what_picture("Restore", &picture))?;
+    Resp::json(&json!({ "ok": true }))
 }
 
 /// Makes the slots that are copies of another character their own again.

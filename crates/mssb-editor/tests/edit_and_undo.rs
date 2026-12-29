@@ -639,7 +639,9 @@ fn every_kind_of_edit_can_be_undone() {
     post(&format!("{}/restore", one(0)), &json!({}));
     assert_eq!(changed(), json!([]));
     assert!(get(&format!("{}.png", one(0))) == was);
-    post(&format!("/api/entry/{panoramas}/restore"), &json!({}));
+    // with its last picture back, the file is the original's again
+    let ids = get_json("/api/modified")["ids"].clone();
+    assert!(!ids.as_array().unwrap().contains(&json!(panoramas)));
 
     // silence, for each way that the game has music and sounds
     let quiet = |wav: &[u8]| wav[44..].iter().all(|b| *b == 0);
@@ -787,6 +789,8 @@ fn every_kind_of_edit_can_be_undone() {
         let (status, _) = send("POST", swap, "", json!({"from": 6}).to_string().into());
         assert_eq!(status, 400);
     }
+
+    menu_pictures();
 
     // a model from its own export, twice: the file must not grow each time
     let park = id_of("stadium/mario_stadium.dat");
@@ -1052,6 +1056,82 @@ fn every_kind_of_edit_can_be_undone() {
     dump_iso(Some(&game), None, &mut |_| {}, None, Some(&image)).unwrap();
     assert_eq!(fs::read(&mine).unwrap(), b"mine");
     assert!(gone.is_file());
+}
+
+/// A character's pictures in the menus, which are in files of all characters.
+fn menu_pictures() {
+    let all = |cid: usize| {
+        let all = get_json(&format!("/api/roster/{cid}/pictures"));
+        all["pictures"].as_array().unwrap().clone()
+    };
+    let one = |cid: usize, slot: usize, id: &str| {
+        let mut all = all(cid).into_iter();
+        all.find(|p| p["slot"] == json!(slot) && p["id"] == json!(id))
+            .unwrap()
+    };
+    let places = |p: &Value| -> Vec<String> {
+        let all = p["places"].as_array().unwrap().iter();
+        all.map(|x| format!("/api/entry/{}/tex/{}.png", x["entry"], x["n"]))
+            .collect()
+    };
+    let changed = |cid: usize| -> Vec<Value> {
+        let all = all(cid).into_iter();
+        all.filter(|p| p["changed"] == json!(true))
+            .map(|p| json!([p["slot"], p["id"]]))
+            .collect()
+    };
+    let modified = || get_json("/api/modified");
+    let before = modified();
+    let of = |cid: usize, slot: usize, id: &str| format!("/api/roster/{cid}/picture/{slot}/{id}");
+    let blue = [30, 60, 200, 255];
+    // Toad's side face is in three files
+    let side = one(13, 13, "side");
+    assert_eq!(places(&side).len(), 3);
+    let path = of(13, 13, "side");
+    let made = picture(100, 100, blue);
+    let out = uploaded(&format!("{path}/replace"), &[], "a.png", &made);
+    assert_eq!(out["source_width"], json!(100));
+    for p in places(&side) {
+        let (w, h, c) = middle(&get(&p));
+        assert!((w, h) == (50, 50) && near(c, blue), "{p}: {w}x{h} {c:?}");
+    }
+    // the names share a palette, so the others must keep theirs. The file must not grow either:
+    // the game keeps it below its code, which would move
+    let peach = get(&places(&one(4, 4, "name"))[0]);
+    let name = of(13, 13, "name");
+    let place = get_json("/api/moved");
+    let made = picture(111, 18, blue);
+    uploaded(&format!("{name}/replace"), &[], "a.png", &made);
+    assert_eq!(get(&places(&one(4, 4, "name"))[0]), peach);
+    assert_eq!(changed(13), [json!([13, "name"]), json!([13, "side"])]);
+    let (_, _, c) = middle(&get(&places(&one(13, 13, "name"))[0]));
+    assert_eq!(c, [255, 255, 255, 255]);
+    let luigi = of(1, 1, "name");
+    uploaded(&format!("{luigi}/replace"), &[], "a.png", &made);
+    assert_eq!(get_json("/api/moved"), place);
+    post("/api/undo", &json!({}));
+    assert_eq!(changed(4), Vec::<Value>::new());
+    post(&format!("{name}/restore"), &json!({}));
+    assert_eq!(changed(13), [json!([13, "side"])]);
+    // and the three files are one step for Undo
+    post("/api/undo", &json!({}));
+    post("/api/undo", &json!({}));
+    post("/api/undo", &json!({}));
+    assert_eq!(changed(13), Vec::<Value>::new());
+    assert_eq!(modified(), before);
+    (0..3).for_each(|_| drop(post("/api/redo", &json!({}))));
+    assert_eq!(changed(13), [json!([13, "side"])]);
+    post(&format!("{path}/restore"), &json!({}));
+    assert_eq!(modified(), before);
+    let restore = format!("{path}/restore");
+    assert_eq!(send("POST", &restore, "", Vec::new()).0, 400);
+    let (status, _) = upload(
+        &format!("{}/replace", of(13, 0, "side")),
+        &[],
+        "a.png",
+        &made,
+    );
+    assert_eq!(status, 400);
 }
 
 /// A song from its own MIDI file, with a loop.
