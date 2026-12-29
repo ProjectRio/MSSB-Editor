@@ -1327,7 +1327,7 @@ impl Store {
                     } else {
                         mm.name.clone()
                     };
-                    let attach = part_bone(&name);
+                    let attach = self.held_bone(e, &name).or(part_bone(&name));
                     m.meshes.push(rebuilt_mesh(mm, shift, name, attach));
                 }
                 let own = if ptexs.is_empty() { &texs } else { &ptexs };

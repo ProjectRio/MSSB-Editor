@@ -54,7 +54,7 @@ Every **file** then gets a path built from its table slot
 * `char/waluigi/model` is `CharacterFiles[11][0]`.
 * `char/waluigi/anim_motb` is its batting bank. The track's development file name is `motb`.
 * `char/mario/handpose_batting` is a hand-pose track.
-* `char/shared/handpose_event_set_03` is a shared event set.
+* `char/shared/handpose_event_set_03` is a face track, which characters can share.
 
 Files outside the character tables are named after the asset name embedded in them or
 their community name (`stadium/...`, `prop/...`, `tex/...`, `audio/group_30`).
@@ -162,7 +162,7 @@ debug.rel keeps the development file names of every sub-file (`char/ninNN/model0
 `model1.dat`, `motb.dat` ... `motpm.dat`). The bank names in the UI come from these.
 
 game.rel's two data tables are the preset team rosters (12 x 1440 bytes, copied to
-`inMemRoster`) and 18 camera keyframe sets loaded into `g_Camera`.
+`inMemRoster`) and the camera moves loaded into `g_Camera`.
 
 The catalog uses these tables to name assets ("Toad (blue) - textures (ARAM)", "Bowser -
 pitching hand-pose track") and groups every slot, variants included. A character model's

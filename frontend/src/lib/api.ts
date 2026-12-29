@@ -439,6 +439,11 @@ export function friendlyName(e: EntrySummary): string {
     if (p[1] === 'hand') return `${name.replace(/ [a-z]/g, m => m.toUpperCase())} hands` + (e.path.includes('debug') ? ' (debug viewer)' : '')
     return e.path.includes('/skin_test/') ? `${name} (skin test)` : name
   }
+  const park = /^stadium\/(props\/)?(?!previews)([a-z_]+?)(?:_(minigame|practice))?\.dat$/.exec(e.path)
+  if (park) {
+    const name = park[2].split('_').map(w => w === 'dk' ? 'DK' : w[0].toUpperCase() + w.slice(1)).join(' ').replace(/^(Bowser|Wario|Peach|Yoshi)s?(?= )/, park[2].startsWith('bowsers') ? "Bowser's" : '$1')
+    return name + (park[1] ? ' - props' : '') + (park[3] ? ` (${park[3] === 'minigame' ? 'minigames' : 'practice'})` : '')
+  }
   const proto = /^unreferenced\/proto\/anim_([a-z_]*?)_?(\d*)$/.exec(e.path)
   if (proto) return `Prototype ${proto[1].replace(/_/g, ' ')} animations`.replace('  ', ' ') + ` ${proto[2] || 1}`
   const face = /^(\w+)\/.*handpose_event_set_(\d+)(_copy)?/.exec(e.path)
@@ -447,8 +452,9 @@ export function friendlyName(e: EntrySummary): string {
   let n = catalogNames[String(e.id)] || e.known
   const moves = /\/anim_([a-z_]+?)(?:_\d+)?(?:\.dat)?$/.exec(e.path)
   if (moves) n = n.replace(/animations \d+/, `${moves[1].replace(/_/g, ' ')} animations`)
+  n = n.replace('skeleton rig', 'cutscene select animations (ARAM)')
   if (e.category === 'hand-pose track') n = n.replace('right glove', 'pitching hand-pose track')
-  if (n) return n.length > 45 ? n.replace(/ \(.*$/, '') : n
+  if (n) return n.length > 45 && !e.path.includes('char/') ? n.replace(/ \(.*$/, '') : n
   if (e.label) return e.label.replace(/\.(gpc|tpl)$/, '')
   return `${KIND_LABEL[e.kind] ?? e.kind} #${e.id}`
 }

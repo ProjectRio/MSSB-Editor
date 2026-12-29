@@ -25,9 +25,16 @@ const MOST: f64 = 25.0;
 const MISSING: f64 = 4.0;
 /// A bone's number in a skeleton that has none for it.
 const NO_NUMBER: u16 = 0xFFFF;
-/// The characters whose hands are there only while they hold something: Monty Mole, Petey
-/// Piranha, Goomba and Paragoomba (`initSpecialHandBones` in the decomp).
-const GRIPS: [usize; 4] = [18, 38, 40, 41];
+/// The characters whose hand files hold a bat or a ball, drawn only while they hold it: Monty
+/// Mole, Petey Piranha, Goomba and Paragoomba, with the bones for the left and the right
+/// (`initSpecialHandBones` in the decomp).
+const GRIPS: [(usize, u16, u16); 4] = [(18, 74, 75), (38, 20, 26), (40, 60, 61), (41, 60, 61)];
+
+/// The bones of what the character in a slot holds in place of hands.
+pub(super) fn grip_bones(slot: usize) -> Option<(u16, u16)> {
+    let found = GRIPS.iter().find(|g| g.0 == slot);
+    found.map(|&(_, left, right)| (left, right))
+}
 
 /// A model that can be animated: a character's, or one of the unused ones.
 #[derive(Debug, Clone)]
@@ -75,7 +82,7 @@ pub struct Player {
     pub banks: BTreeMap<&'static str, String>,
     /// What it needs in its hands (`ModelOpts::parts`).
     pub parts: String,
-    /// The game draws its hands only while they hold something.
+    /// Its hands are things it holds, which the game draws only while it does.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub grips: bool,
 }
@@ -215,6 +222,16 @@ impl Store {
         let out = Arc::new(out);
         *super::lock(&self.models.bodies) = Some(out.clone());
         Ok(out)
+    }
+
+    /// The bone that a hand or glove of this character hangs from, where it isn't the wrist.
+    pub(super) fn held_bone(&self, e: &Entry, part: &str) -> Option<u16> {
+        let (left, right) = grip_bones(slot_of(folder(self.path(e))?)?)?;
+        match part {
+            "L_hand" | "L_glove" => Some(left),
+            "R_hand" | "R_glove" => Some(right),
+            _ => None,
+        }
     }
 
     fn player(&self, b: &Body, own: bool, parts: &str) -> Player {
@@ -369,7 +386,8 @@ impl Store {
                 };
                 let parts: Vec<String> = parts.into_iter().flatten().collect();
                 let least = parts.iter().map(|p| self.part_shapes(b, p)).min();
-                let grips = b.slot.is_some_and(|s| GRIPS.contains(&s));
+                let glove = parts.iter().any(|p| p.ends_with("glove"));
+                let grips = !glove && b.slot.and_then(grip_bones).is_some();
                 if least.unwrap_or(0) < needs && !(grips && least.is_some()) {
                     why = Some(format!(
                         "{}'s hands have {} shapes, and the track asks for a shape {}.",

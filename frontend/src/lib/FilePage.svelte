@@ -97,6 +97,8 @@
     return null
   })
 
+  // the banks by the names of their files, which say what the animations are for
+  const banks = $derived(d?.banks.map(b => { const e = b.entry !== d!.id && app.entries.get(b.entry); return e ? { ...b, label: app.nameOf(e) } : b }) ?? [])
   const owner = $derived(d ? app.ownerOf(d) : null)
   const folder = $derived(d ? d.path.split('/').slice(0, -1).join('/') : '')
   const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
@@ -252,7 +254,7 @@
       {/if}
       {#if current === 'model'}
         {#key `${loads} ${app.undos}`}
-          <ModelViewer entry={d.id} models={d.models} banks={d.banks} parts={d.parts} variants={d.variants} bind:section bind:bank bind:clip bind:playedBank overlay={park ? urls.collision(d.id) : undefined} />
+          <ModelViewer entry={d.id} models={d.models} banks={banks} parts={d.parts} holding={/^(hand|glove) model/.test(d.category) ? '' : undefined} variants={d.variants} bind:section bind:bank bind:clip bind:playedBank overlay={park ? urls.collision(d.id) : undefined} />
         {/key}
         {#if canReplace}
           <div class="swap"><ReplaceModel id={d.id} {section} copies={d.copies ?? []} onchanged={reload} /></div>

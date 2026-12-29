@@ -39,7 +39,7 @@
   const which = $derived(number === undefined ? null : list[number] ?? null)
   const track = $derived(which === null ? null : play?.tracks?.tracks[which] ?? null)
   const face = $derived(play?.moves === 'face')
-  const part = $derived(face ? 'face' : play?.kind === 'batting' ? 'hands' : play?.kind === 'pitching' ? 'throwing hand' : 'glove')
+  const part = $derived(face ? 'face' : player?.grips ? 'bat or ball' : play?.kind === 'batting' ? 'hands' : play?.kind === 'pitching' ? 'throwing hand' : 'glove')
 
   // what a track does, as a line of text
   const steps = (t: PoseTrack) => t.keys.filter((k, i) => !i || k.shape !== t.keys[i - 1].shape || k.weight !== t.keys[i - 1].weight || k.grip !== t.keys[i - 1].grip)
@@ -62,7 +62,7 @@
       <a class="small" href={to('file', player.entry)}>Open this model</a>
     </div>
     {#if !player.own}<p class="guide small">{player.name} is a stand-in: no character is set to use this file, and this one's face has the shapes that it asks for.</p>{/if}
-    {#if player.grips}<p class="small dim">The game draws {player.name}'s {part} only while the track says that it holds something.</p>{/if}
+    {#if player.grips}<p class="small dim">In place of hands, {player.name} has a bat or a ball. The game draws it only while the track says that it is held.</p>{/if}
     {#if play.tracks?.absent}<p class="small dim">{play.tracks.absent} animations ask for a track that isn't in this file. Nothing changes during those.</p>{/if}
     <p class="small" aria-live="polite">{#if number === undefined}&nbsp;{:else if track}The {part} during this animation: track {which! + 1}, {steps(track)}.{:else}This animation has no track, so the {part} {face ? 'doesn\'t' : part === 'hands' ? 'don\'t' : 'doesn\'t'} change during it.{/if}</p>
     {#if model && model.id === player.entry}

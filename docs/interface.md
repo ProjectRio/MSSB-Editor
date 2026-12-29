@@ -24,7 +24,7 @@ thing is, and never need to know which file it is in:
   numbers), Download raw file, Replace, Duplicate, Restore, and
   *Used by*: the tables that load the file and the functions that load them,
   linked to mssb-dtk. Offsets, sections, the hex view and the Data view are
-  under Details.
+  under Raw data.
 - **Search** (top bar, or Ctrl+K): finds things by name, and files by path,
   id (`#91`), offset (`0x9504800`) or symbol.
 - **Changes** (top bar, once something is changed): everything that differs
@@ -49,7 +49,9 @@ What is still to do is kept in [TODO.md](../TODO.md).
 
 ## A file's page
 
-The tabs appear only for what the file holds:
+The first line says what the file is, whose it is and whether the game uses it
+(`crates/mssb-core/src/store/about.rs`). Below it is a view of what the file holds, with tabs
+when there is more than one thing:
 
 - **3D model**: a textured 3D view. Drag to turn it. Scroll to move towards what is under the
   pointer, also through a wall and into the stands, and back out. Hold the wheel or the right
@@ -59,8 +61,20 @@ The tabs appear only for what the file holds:
 - **Textures**: every decoded picture. Click one for its full size.
 - **Audio**: a player for each sound.
 - Others, such as **Text**, **Songs**, **Stats** and **Movie**, when the file has them.
+- **Animations** play on the character they belong to. Animations that belong to nobody, such as
+  those from a prototype of the game, play on a stand-in: a model that has all the bones they
+  move, at rest about where the animations put them. The page says that it is one, and you can
+  choose another. Models whose skeleton doesn't fit aren't offered
+  (`crates/mssb-core/src/store/play.rs`).
+- **Pose tracks** play on the hands, the glove or the face that they change, during any of the
+  character's animations. A table lists the tracks and the shapes that they show.
+- **Camera moves** are drawn in a park, with the path of the camera and of the point it looks at.
+  You can also look through the camera. The page names the scenes that use each move.
+- **Code** lists the module's source files and functions, with links to mssb-dtk.
+- A file that nobody understands yet has a page that says so, with what is known about it. The
+  game's own discs have none: a test goes over every file (`crates/mssb-core/tests/views.rs`).
 
-Details has the descriptor, the code that refers to the file, the container's sections and
+Raw data, closed at the bottom of every file's page, has the descriptor, the code that refers to the file, the container's sections and
 a paged hex view. Buttons download the file, or extract it with its pictures, sounds and
 models into the [exports folder](development.md#folders-and-settings).
 
@@ -358,12 +372,10 @@ from home, which are in the code (`foul_checkIfFoul`).
 
 ## The Data view
 
-A file that nothing decodes opens in the Data view. It shows the bytes in rows
+Raw data has a Data view of every file. It shows the bytes in rows
 of a stride guessed from where they repeat (usually a table's record size,
 `crates/mssb-core/src/structview.rs`). Each 4-byte column is read as floats when
 nearly every row parses as one, else as shorts, else as bytes. The stride and
 the reading can be changed by hand.
 
-A ZZZZ.dat file that does decode also has the Data view, as a Data button under
-Details. The view is for looking at the files nothing decodes yet (the camera
-sets, the hand-pose event sets) rather than an answer about them.
+The view is for looking at files that nothing decodes yet, such as those of a mod.

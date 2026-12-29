@@ -276,12 +276,17 @@
     const box = new THREE.Box3()
     root.traverse(o => {
       const m = o as THREE.Mesh
-      if (m.isMesh && !(m as THREE.SkinnedMesh).isSkinnedMesh && !isSky(m)) box.expandByObject(m)
+      if (m.isMesh && !(m as THREE.SkinnedMesh).isSkinnedMesh && !isSky(m)) {
+        // as it stands: its other shapes can put points far away
+        const at = m.geometry.getAttribute('position') as THREE.BufferAttribute | undefined
+        if (m.morphTargetInfluences?.length && at) box.union(new THREE.Box3().setFromBufferAttribute(at).applyMatrix4(m.matrixWorld))
+        else box.expandByObject(m)
+      }
       if (o.name.startsWith('bone')) box.expandByPoint(o.getWorldPosition(new THREE.Vector3()))
     })
     if (box.isEmpty()) box.setFromObject(root)
     const size = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3())
-    const r = Math.max(size.x, size.y, size.z, 1)
+    const r = Math.max(size.x, size.y, size.z, 0.05)   // a hand is about 0.2
     grid.position.y = box.min.y; grid.scale.setScalar(r / 500)
     radius = r
     camera.near = r / 5000; camera.far = r * 50; camera.updateProjectionMatrix()

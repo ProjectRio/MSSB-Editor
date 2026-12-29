@@ -3,7 +3,7 @@
 use anyhow::Result;
 use serde::Serialize;
 
-use super::play::{folder, slot_of};
+use super::play::{folder, grip_bones, slot_of};
 use super::Store;
 use crate::index::Entry;
 use crate::posetrack::Tracks;
@@ -76,6 +76,36 @@ fn animations(path: &str) -> String {
     }
 }
 
+/// What a file that belongs to no character is for, by its folder.
+fn shared(path: &str, kind: &str) -> Option<&'static str> {
+    let path = path.strip_prefix("unreferenced/").unwrap_or(path);
+    let (folder, name) = path.rsplit_once('/')?;
+    Some(match folder {
+        "audio" => match kind {
+            "instrument bank" => "The instruments that the menus' songs are played with",
+            "sequenced music" => "Songs that the game plays from notes",
+            "sound effects" => "A group of sound effects, with the recordings that they play",
+            _ => "A recording",
+        },
+        "hand/debug_viewer" => "The hands, gloves and bat of a character, for the character viewer in the debug menu",
+        "movie" => "A movie",
+        "prop" => "A 3D model of a thing in the game",
+        "prop/captain_select" => "A 3D model for choosing the captain",
+        "prop/challenge_map" => "A 3D model on the map of Challenge Mode",
+        "prop/skin_test" => "A 3D model from the developers' tests",
+        "proto" => "A 3D model from a prototype of the game",
+        "snd/my_snd_h" => "A piece of music",
+        "stadium" if name.starts_with("previews") => "The parks in small, for choosing one",
+        "stadium" if name.contains("_minigame") => "A park as it is in minigames: its 3D model, its pictures and the walls that the ball bounces off",
+        "stadium" if name.contains("_practice") => "The park for practice: its 3D model, its pictures and the walls that the ball bounces off",
+        "stadium" => "A park: its 3D model, its pictures and the walls that the ball bounces off",
+        "stadium/props" => "The things that stand or move in a park",
+        "tex" => "Pictures for the screens and effects of the game",
+        "text" => "Words that the game shows on the screen",
+        _ => return None,
+    })
+}
+
 impl Store {
     pub fn view(&self, e: &Entry) -> Result<View> {
         let fi = self.info(e)?;
@@ -137,7 +167,9 @@ impl Store {
             View::Pose => {
                 let hands = self.play_tracks(e)?;
                 let kind = hands.as_ref().map_or("", |h| h.kind);
+                let held = hands.iter().any(|h| h.players.iter().any(|p| p.grips));
                 let part = match kind {
+                    _ if held => "the bat or ball it holds comes and goes",
                     "batting" => "the hands change at bat",
                     "pitching" => "the throwing hand changes",
                     _ => "the glove changes",
@@ -158,8 +190,14 @@ impl Store {
                 _ => "Code of the game",
             }
             .to_string(),
+            View::Model if kind == "hand model" && slot.and_then(grip_bones).is_some() => {
+                of("bat or ball, drawn in place of a hand")
+            }
             View::Unknown => "Nobody has worked out yet what this file holds".to_string(),
-            _ => of(kind),
+            _ => match who.is_none().then(|| shared(path, kind)).flatten() {
+                Some(said) => said.to_string(),
+                None => of(kind),
+            },
         };
         let twin = u64::try_from(e.twin).ok().and_then(|t| self.by_id(t));
         let debug = !e.refs.is_empty() && e.refs.iter().all(|r| r.starts_with("debug:"));
@@ -171,7 +209,7 @@ impl Store {
         } else if tag == "animsrc" {
             "The game never loads this file: it has the animations as they were before a used file was made from them."
         } else if tag == "mirror" && twin.is_some() {
-            "The game never loads this file, which is the same as one that it does."
+            "The game never loads this file, an exact copy of one that it does load."
         } else if path.starts_with("unreferenced/") {
             "The game never loads this file."
         } else if debug {

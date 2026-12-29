@@ -231,7 +231,7 @@ pub enum EditorCmd {
         /// A mssb-dtk checkout (default: download from GitHub)
         src: Option<PathBuf>,
     },
-    /// Rebuild index/source_<ID>.json (where each data symbol is defined and used) from a mssb-dtk checkout.
+    /// Rebuild index/source_<ID>.json (where each data symbol is defined and used) and index/code_<ID>.json (the functions of each code module) from a mssb-dtk checkout.
     UpdateSourceIndex {
         /// A mssb-dtk checkout
         folder: PathBuf,

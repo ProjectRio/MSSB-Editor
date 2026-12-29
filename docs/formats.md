@@ -148,6 +148,25 @@ Three more section kinds have no type word. Their layout identifies them:
   between. The version word is 0x00040001, and the section sits after the GeoPalette in every
   hand container.
 
+## Pose tracks
+
+Which shape of the hands, the glove or the face shows at each frame of an animation
+(`crates/mssb-core/src/posetrack.rs` has the layout). A file has a few tracks and six lists,
+one for each kind of animation: batting, running, fielding, pitching, catching, menus. A list
+says which track each animation of that kind uses. Each character has a file for the hands at
+bat, one for the throwing hand and one for the glove. The 30 `handpose_event_set` files are for
+the face, and `EVENT_SETS` in `chars.rs` says which character uses which. Set 29 has an older
+layout without the lists, and asks for more shapes than any face has.
+
+Ten of the files for the glove have one track and lists that ask for a second one.
+
+## Camera moves
+
+`data/camera_data_sets.dat` holds 315 camera moves (`crates/mssb-core/src/camera.rs`): a path
+for the camera and one for the point it looks at, with the field of view. Four have angles
+in place of that point. The scenes that use them are in `camera_script.c` in mssb-dtk, and the
+editor keeps a list of them in `index/code_<ID>.json`.
+
 ## Collision
 
 Each stadium file has a collision mesh (`crates/mssb-core/src/collision.rs`): a `00 NN 43 00`
