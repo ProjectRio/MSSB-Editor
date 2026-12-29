@@ -163,10 +163,10 @@
   const fenceGroups = $derived.by<ListGroup[]>(() => {
     const f = here
     // its place in the list is there from the start, so that nothing moves when it is read
-    if (!f) return fenceRead ? [] : [{ id: 'fence', name: 'The fence', closed: true, count: 'loading…', items: [], shown: fenceShown }]
+    if (!f) return fenceRead ? [] : [{ id: 'fence', name: 'The fence', count: 'loading…', items: [], shown: fenceShown }]
     const item = (id: string, note: string, edited: boolean) => ({ id, name: fenceName(f, id), note, mark: edited ? 'edited' as const : undefined })
     return [{
-      id: 'fence', name: 'The fence', closed: true, shown: fenceShown, changed: f.changed, items: [
+      id: 'fence', name: 'The fence', shown: fenceShown, changed: f.changed, items: [
         item(FENCE, 'every point at once', false),
         ...f.stretches.map((s, n) => item('fence:s' + n, surface(bent.surfaces[n]), s.surface !== bent.surfaces[n])),
         ...free.map(n => item('fence:p' + n, `${(f.points[n].far + bent.points[n].out).toFixed(1)} m from home, ${(f.points[n].top + bent.points[n].lift).toFixed(1)} m high`, pointMoved(f, n))),
@@ -535,7 +535,7 @@
 <div class="actions"><ActionBar actions={adds} /><ActionBar {actions} /></div>
 
 <div class="frame"><div class="editor">
-  <div class="side list"><PartList groups={[...whole, ...fenceGroups, ...groups]} selected={selected ?? PARK + parkItem} onselect={id => select(id, true)} ontoggle={g => { if (g === 'fence') fenceShown = !fenceShown; else hidden[g] = !hidden[g] }} /></div>
+  <div class="side list"><PartList groups={[...whole, ...fenceGroups, ...groups]} selected={selected ?? PARK + parkItem} preset={selected === null} onselect={id => select(id, true)} ontoggle={g => { if (g === 'fence') fenceShown = !fenceShown; else hidden[g] = !hidden[g] }} /></div>
   <div class="middle">
     <ParkScene bind:this={view} bind:legend bind:names {entry} {items} {scenery} points={park.points} {layers} {selected} {animate} {lit}
       fence={sceneFence} onfence={drag}

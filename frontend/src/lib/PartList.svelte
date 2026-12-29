@@ -1,18 +1,19 @@
 <script lang="ts">
-  // The parts of an asset, in groups. Up and Down move the selection.
+  // The parts of an asset, in groups that start closed. Up and Down move the selection.
   import { tick, untrack } from 'svelte'
   import type { ListGroup } from './parts'
 
-  let { groups, selected, onselect, ontoggle }: {
+  let { groups, selected, preset = false, onselect, ontoggle }: {
     groups: ListGroup[]
     selected: string | null
+    preset?: boolean                 // the page selected it by itself, so its group stays closed
     onselect: (id: string) => void
     ontoggle?: (group: string) => void
   } = $props()
 
   let root = $state<HTMLElement>()
-  let closed = $state<Record<string, boolean>>({})
-  const shut = (g: ListGroup) => closed[g.id] ?? !!g.closed
+  let open = $state<Record<string, boolean>>({})
+  const shut = (g: ListGroup) => !open[g.id]
 
   const itemEl = (id: string) =>
     Array.from(root?.querySelectorAll<HTMLElement>('[data-id]') ?? []).find(el => el.dataset.id === id)
@@ -20,10 +21,10 @@
   // a selection made from outside may be off screen
   $effect(() => {
     const id = selected
-    if (!id || !root) return
+    if (!id || !root || preset) return
     // or in a group that is closed
     const within = untrack(() => groups.find(g => shut(g) && g.items.some(i => i.id === id)))
-    if (within) closed[within.id] = false
+    if (within) open[within.id] = true
     tick().then(() => itemEl(id)?.scrollIntoView({ block: 'nearest' }))
   })
 
@@ -45,7 +46,7 @@
   {#each groups as g (g.id)}
     <section>
       <div class="head">
-        <button class="fold" aria-expanded={!shut(g)} onclick={() => (closed[g.id] = !shut(g))}>
+        <button class="fold" aria-expanded={!shut(g)} onclick={() => (open[g.id] = shut(g))}>
           <span class="chev" class:shut={shut(g)} aria-hidden="true">▾</span>
           <span class="gname">{g.name}</span>
           {#if g.count}<span class="dim small count">{g.count}</span>{/if}

@@ -33,6 +33,7 @@
   let saveErr = $state('')
 
   let picked = $state('body')               // the item of the list
+  let preset = $state(true)                 // until someone picks one
   let slot = $state(0)                      // the colour shown
   let every = $state(false)                 // an edit goes to every colour
   let modelRole = $state('model')           // which of the character's models is shown
@@ -222,6 +223,7 @@
   const isHand = (role: string) => !!d?.parts.some(p => p.role === role)
   function select(item: string) {
     picked = item
+    preset = false
     if (item === 'hands') { if (!isHand(modelRole)) modelRole = d!.parts[0].role; pose = undefined; return }
     if (item === 'bat') { const p = batHands.find(x => x.role === modelRole) ?? batHands[batHands.length - 1]; modelRole = p.role; pose = p.bat_pose!; return }
     pose = undefined
@@ -482,7 +484,7 @@
     {/if}
 
     <div class="frame"><div class="editor">
-      <div class="side list"><PartList {groups} selected={picked} onselect={select} /></div>
+      <div class="side list"><PartList {groups} selected={picked} {preset} onselect={select} /></div>
       <div class="middle">
         {#if picked === 'files'}
           <div class="files">
