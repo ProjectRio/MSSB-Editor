@@ -97,6 +97,9 @@ The name on this page is the one on the stars screens of Challenge mode, which s
 colour's name for every colour. The name where players are chosen is a picture, and
 sentences such as the story's have the names written in them (**Text**).
 
+The groups in the list of parts start closed, here and on a stadium's page. What someone selects
+opens its group, also from the 3D view. What the page selects by itself doesn't (`PartList.svelte`).
+
 *Download everything* writes the model as glTF and COLLADA with all animations, as OBJ, the
 textures per colour and the voice clips under `extracted/characters/<name>/`.
 
