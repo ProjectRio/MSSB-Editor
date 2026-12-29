@@ -65,7 +65,8 @@ when there is more than one thing:
   those from a prototype of the game, play on a stand-in: a model that has all the bones they
   move, at rest about where the animations put them. The page says that it is one, and you can
   choose another. Models whose skeleton doesn't fit aren't offered
-  (`crates/mssb-core/src/store/play.rs`).
+  (`crates/mssb-core/src/store/play.rs`). Where the clips' names say whom they were made for,
+  such as `Kuppa_B_swing` for Bowser, that character comes first.
 - **Pose tracks** play on the hands, the glove or the face that they change, during any of the
   character's animations. A table lists the tracks and the shapes that they show.
 - **Camera moves** are drawn in a park, with the path of the camera and of the point it looks at.

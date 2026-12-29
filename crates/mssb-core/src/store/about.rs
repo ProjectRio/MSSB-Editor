@@ -93,6 +93,7 @@ fn shared(path: &str, kind: &str) -> Option<&'static str> {
         "prop/captain_select" => "A 3D model for choosing the captain",
         "prop/challenge_map" => "A 3D model on the map of Challenge Mode",
         "prop/skin_test" => "A 3D model from the developers' tests",
+        "proto" if path.contains("/taiki") => "A 3D model of Bowser from a prototype of the game",
         "proto" => "A 3D model from a prototype of the game",
         "snd/my_snd_h" => "A piece of music",
         "stadium" if name.starts_with("previews") => "The parks in small, for choosing one",
@@ -147,7 +148,13 @@ impl Store {
         };
         let mut what = match view {
             View::Animation if path.starts_with("unreferenced/proto/") => {
-                format!("{} from a prototype of the game", of(&animations(path)))
+                let named = self
+                    .play_bank(e)?
+                    .and_then(|p| p.players.into_iter().next());
+                match named.filter(|p| p.named) {
+                    Some(p) => format!("Animations made for {} in a prototype of the game", p.name),
+                    None => format!("{} from a prototype of the game", of(&animations(path))),
+                }
             }
             View::Animation => of(&animations(path)),
             View::Pose if path.contains("handpose_event_set") => {

@@ -8,6 +8,7 @@ use std::path::Path;
 
 use mssb_core::codeindex;
 use mssb_core::game::Game;
+use mssb_core::index::Entry;
 use mssb_core::store::about::View;
 use mssb_core::store::models::ModelOpts;
 use mssb_core::store::play::Moves;
@@ -47,6 +48,44 @@ fn every_file_has_a_view_and_a_line() {
     assert_eq!(unknown, UNKNOWN);
 }
 
+fn glb_json(glb: &[u8]) -> serde_json::Value {
+    let n = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
+    serde_json::from_slice(&glb[20..20 + n]).unwrap()
+}
+
+/// How many times as large as the next one the largest mesh of a model is.
+fn largest(st: &Store, e: &Entry, section: usize) -> f64 {
+    let doc = glb_json(&st.glb(e, section, &ModelOpts::default()).unwrap());
+    let size = |mesh: &serde_json::Value| {
+        let at = mesh["primitives"][0]["attributes"]["POSITION"].as_u64();
+        let at = &doc["accessors"][at.unwrap() as usize];
+        let span = |i: usize| at["max"][i].as_f64().unwrap() - at["min"][i].as_f64().unwrap();
+        (0..3).map(span).fold(0.0, f64::max)
+    };
+    let mut sizes: Vec<f64> = doc["meshes"].as_array().unwrap().iter().map(size).collect();
+    sizes.sort_by(|a, b| b.total_cmp(a));
+    sizes.get(1).map_or(1.0, |second| sizes[0] / second)
+}
+
+/// The unused Bowser with a skin made of floats, and a bat that is far too large.
+#[test]
+fn the_prototype_bowser_has_a_body_that_moves() {
+    let Some(st) = store() else { return };
+    let e = st
+        .entries
+        .iter()
+        .find(|e| st.paths[&e.id] == "unreferenced/proto/taiki");
+    let e = e.unwrap();
+    let section = st.models(e).unwrap()[0].section;
+    let weights = st.skin_weights(e, section).unwrap().unwrap();
+    assert!(weights.len() > 2000, "{}", weights.len());
+    let whole = |w: &Vec<(u16, f64)>| (w.iter().map(|w| w.1).sum::<f64>() - 1.0).abs() < 1e-6;
+    assert!(weights.values().all(whole));
+    let doc = glb_json(&st.glb(e, section, &ModelOpts::default()).unwrap());
+    assert_eq!(doc["skins"].as_array().unwrap().len(), 1);
+    assert!(largest(&st, e, section) > 1000.0);
+}
+
 #[test]
 fn animations_play_on_their_own_character_or_one_that_fits() {
     let Some(st) = store() else { return };
@@ -68,6 +107,27 @@ fn animations_play_on_their_own_character_or_one_that_fits() {
             play.players.first().is_some_and(|p| p.own),
             "{path}"
         );
+        // it opens on a model that can be seen, with pictures and no mesh that dwarfs the rest
+        if let Some(p) = play.players.first() {
+            let body = st.by_id(p.entry).unwrap();
+            let models = st.models(body).unwrap();
+            let model = models.iter().find(|m| m.section == p.section).unwrap();
+            assert!(!model.textures.is_empty(), "{path} on {}", p.name);
+            let clips = &st
+                .bank(&format!("{}:0", e.id))
+                .unwrap()
+                .unwrap()
+                .1
+                .sequences;
+            let bowser = !p.own && clips.iter().any(|c| c.name.starts_with("Kuppa_"));
+            assert_eq!(p.named, bowser, "{path}");
+            assert!(
+                largest(&st, body, p.section) < 1000.0,
+                "{path} on {}",
+                p.name
+            );
+            assert!(!bowser || p.name == "Bowser", "{path} on {}", p.name);
+        }
         for p in play.players.iter().filter(|p| !p.own) {
             assert!(p.fit.unwrap().good(), "{path} on {}", p.name);
         }
