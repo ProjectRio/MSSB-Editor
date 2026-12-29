@@ -336,7 +336,12 @@ pub fn macro_name(name: &str) -> String {
 pub fn game_macro(path: &str) -> String {
     let dir = path.rfind('/').map_or(0, |i| i + 1);
     let stem = path[dir..].rfind('.').map_or(path, |i| &path[..dir + i]);
-    macro_name(stem).replacen("ADDED_", "", 1)
+    // the name of a file in the ARAM chunk says so in front
+    let (stem, aram) = match stem.strip_prefix("aram/") {
+        Some(s) => (s, "ARAM_"),
+        None => (stem, ""),
+    };
+    macro_name(stem).replacen("ADDED_", aram, 1)
 }
 
 /// Checks a name such as `tex/my_logo`.
@@ -1217,6 +1222,7 @@ mod tests {
         is("stadium/mario_stadium.dat", "ASSET_STADIUM_MARIO_STADIUM");
         is("char/daisy/anim_test.dat", "ASSET_CHAR_DAISY_ANIM_TEST");
         is("a.b/plain", "ASSET_A_B_PLAIN");
+        is("aram/char/mario/model.dat", "ARAM_ASSET_CHAR_MARIO_MODEL");
     }
 
     #[test]

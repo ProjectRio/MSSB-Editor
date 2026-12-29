@@ -3,16 +3,17 @@
 //! Needs a game: set MSSB_GAME to an image or an extracted folder. Without it the tests pass
 //! without doing anything.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
-use mssb_core::codeindex;
+use mssb_core::added::game_macro;
 use mssb_core::game::Game;
 use mssb_core::index::Entry;
 use mssb_core::store::about::View;
 use mssb_core::store::models::ModelOpts;
 use mssb_core::store::play::Moves;
 use mssb_core::store::Store;
+use mssb_core::{assetlist, codeindex, loaded, srcindex};
 
 /// Files that nobody understands yet. A new one here is a gap in the editor, not a fix.
 const UNKNOWN: [&str; 0] = [];
@@ -227,4 +228,78 @@ fn the_camera_and_the_code_are_indexed() {
     for m in codeindex::MODULES {
         assert!(!ix.modules[m].is_empty());
     }
+}
+
+#[test]
+fn the_names_of_files_are_the_decomps_own() {
+    for key in srcindex::VERSIONS {
+        let list = assetlist::load(key).unwrap();
+        let named = codeindex::load(key).unwrap();
+        let mut left: HashMap<_, _> = named.assets.iter().map(|a| (&*a.path, a)).collect();
+        assert_eq!(left.len(), named.assets.len(), "{key}");
+        for f in &list {
+            let a = left
+                .remove(&*f.path)
+                .unwrap_or_else(|| panic!("{key} {}", f.path));
+            assert_eq!(a.name, game_macro(&f.path), "{key}");
+        }
+        assert!(left.is_empty(), "{key} {left:?}");
+    }
+}
+
+#[test]
+fn every_file_the_game_loads_has_a_name_and_a_row() {
+    let Some(st) = store() else { return };
+    let ix = srcindex::load(&st.dolphin_id()).unwrap();
+    let named = codeindex::load(&st.dolphin_id()).unwrap();
+    let (mut no_row, mut odd) = (Vec::new(), Vec::new());
+    let mut names = HashMap::new();
+    for e in &st.entries {
+        let path = &st.paths[&e.id];
+        let found = loaded::name(&st, e).unwrap();
+        let uses = loaded::uses(&ix, &e.refs);
+        for r in uses
+            .iter()
+            .flat_map(|u| &u.rows)
+            .filter(|r| r.at.contains(" + "))
+        {
+            no_row.push(r.at.clone());
+        }
+        if e.archive == "ZZZZ.dat" && found.is_some() == uses.is_empty() {
+            odd.push((path, uses.len()));
+        }
+        let Some(n) = found else { continue };
+        assert!(n.line.is_some(), "{path}");
+        assert_eq!(names.insert(n.name, path), None, "{path}");
+    }
+    // The other releases' lists leave out the file whose one record runs over the end of its table.
+    let left_out = usize::from(st.dolphin_id() != "GYQE01");
+    assert_eq!(odd.len(), left_out, "{odd:?}");
+    assert_eq!(names.len(), named.assets.len());
+    // symbols whose parts the decompilation doesn't tell apart
+    let mut tables: Vec<_> = no_row.iter().filter_map(|r| r.split(' ').next()).collect();
+    tables.sort();
+    tables.dedup();
+    assert_eq!(
+        tables
+            .iter()
+            .filter(|t| !t.starts_with("lbl_"))
+            .collect::<Vec<_>>(),
+        [&"debugMenuText_characterSelectOverlay", &"vsSituations"]
+    );
+    let id = |path: &str| st.entries.iter().find(|e| st.paths[&e.id] == path).unwrap();
+    let rows = |path: &str, table: &str| -> Vec<String> {
+        let u = loaded::uses(&ix, &id(path).refs);
+        let u = u.into_iter().find(|u| u.table == table).unwrap();
+        u.rows.into_iter().map(|r| r.at).collect()
+    };
+    let mario = "stadium/mario_stadium.dat";
+    let name = loaded::name(&st, id(mario)).unwrap().unwrap();
+    assert_eq!(name.name, "ASSET_STADIUM_MARIO_STADIUM");
+    assert_eq!(rows(mario, "StadiumFiles"), ["StadiumFiles[0]"]);
+    let wario = rows("stadium/wario_palace.dat", "StadiumFiles");
+    assert_eq!(
+        wario.join(" "),
+        "StadiumFiles[6] StadiumFiles[7] StadiumFiles[8]"
+    );
 }

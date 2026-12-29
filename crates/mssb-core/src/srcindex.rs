@@ -27,7 +27,7 @@ pub const VERSIONS: [&str; 3] = ["GYQE01", "GYQJ01", "GYQP01"];
 const MAX_USES: usize = 12;
 
 /// The whole index: every data symbol, sorted by (module, section, addr).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SourceIndex {
     pub commit: String,
     pub symbols: Vec<Symbol>,

@@ -10,7 +10,7 @@
 //! `game_values.json` gives the tables people look for a title, labels and a word of help.
 //! Every other typed table is listed under its name in the source.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
@@ -313,19 +313,6 @@ pub struct Table {
     /// The other releases that a change here changes too, and how many of the values they share.
     pub shared: Vec<&'static str>,
     pub shared_count: usize,
-    pub by: Vec<Use>,
-    pub by_total: usize,
-}
-
-/// Where an entry's record sits, and the code that uses the table holding it.
-#[derive(Debug, Clone, Serialize)]
-pub struct FileUse {
-    pub table: String,
-    pub module: String,
-    pub offset: u64,
-    pub file: Option<String>,
-    pub line: Option<u32>,
-    pub debug: bool,
     pub by: Vec<Use>,
     pub by_total: usize,
 }
@@ -1723,43 +1710,17 @@ pub(crate) fn written(ix: &SourceIndex, root: &Path, version: i64) -> (Vec<Writt
     (found, sets)
 }
 
+/// The bytes one value of a C number type takes.
+pub(crate) fn size_of(ty: &str) -> Option<usize> {
+    Num::parse(ty).map(Num::size)
+}
+
 fn differs(s: &Spec<'_>, n: &Cells) -> bool {
     n.now
         .iter()
         .zip(&n.original)
         .enumerate()
         .any(|(i, (a, b))| !s.kind(i).same(a, b))
-}
-
-/// What uses the tables holding an entry's records.
-pub fn uses(ix: &SourceIndex, refs: &[String]) -> Vec<FileUse> {
-    let mut seen = BTreeSet::new();
-    let mut out: Vec<FileUse> = Vec::new();
-    for r in refs.iter().filter_map(|r| Ref::parse(r).ok().flatten()) {
-        let sym = ix.at(&r.module, &r.section, r.addr).or_else(|| {
-            // the scan calls every data section of main.dol ".data"
-            ix.symbols
-                .iter()
-                .filter(|s| r.module == "dol" && s.module == "dol")
-                .find(|s| r.addr >= s.addr && r.addr < s.addr + s.size)
-        });
-        let Some(s) = sym else { continue };
-        if !seen.insert((&s.module, &s.section, s.addr)) {
-            continue;
-        }
-        out.push(FileUse {
-            table: s.name.clone(),
-            module: s.module.clone(),
-            offset: r.addr - s.addr,
-            file: s.file.clone(),
-            line: s.line,
-            debug: s.module == "debug",
-            by: s.uses.clone(),
-            by_total: s.uses_total,
-        });
-    }
-    out.sort_by_key(|u| u.debug);
-    out
 }
 
 #[cfg(test)]
