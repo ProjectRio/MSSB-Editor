@@ -1,6 +1,7 @@
 <script lang="ts">
   // The stadiums: a gallery, and one park's page with its scene, textures, how the park
   // plays (the game's stadium tables) and files.
+  import AssetName from './AssetName.svelte'
   import { api, urls, kb, type EntryDetail, type Park, type StadiumDetail, type PropModel } from './api'
   import { app } from './state.svelte'
   import { to, router, setTab } from './router.svelte'
@@ -212,6 +213,7 @@
             · <a href={to('file', entry)}>Replace a model with your own</a>
           </p>
         {/if}
+        {#if entry !== null && shown}<p style="margin:6px 0 0"><AssetName id={entry} /></p>{/if}
         {#if park?.why && shownFile}<p class="dim small">What stands in this park can't be changed here: {park.why}.</p>{/if}
       </section>
 
