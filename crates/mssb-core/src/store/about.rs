@@ -130,7 +130,7 @@ impl Store {
                 };
                 let thing = "how the face changes during each animation";
                 match users[..] {
-                    [] => format!("Face track: {thing}. No character is set to use it"),
+                    [] => format!("Face track: {thing}. No character is set to use this one"),
                     _ => format!("Face track of {}: {thing}", users.join(", ")),
                 }
             }
@@ -166,6 +166,8 @@ impl Store {
         let tag = e.tag.split(':').next().unwrap_or("");
         let used = if e.archive == "added" {
             "This mod adds it."
+        } else if what.ends_with("to use this one") && !path.starts_with("unreferenced/") {
+            "It is in the game's list of face tracks, but never shown."
         } else if tag == "animsrc" {
             "The game never loads this file: it has the animations as they were before a used file was made from them."
         } else if tag == "mirror" && twin.is_some() {

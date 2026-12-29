@@ -7,7 +7,11 @@
   import MoviePlayer from './MoviePlayer.svelte'
   import TextView from './TextView.svelte'
   import StatsView from './StatsView.svelte'
-  import DataView from './DataView.svelte'
+  import AnimationView from './AnimationView.svelte'
+  import PoseView from './PoseView.svelte'
+  import CameraView from './CameraView.svelte'
+  import CodeView from './CodeView.svelte'
+  import UnknownView from './UnknownView.svelte'
   import ReplaceModel from './ReplaceModel.svelte'
   import ReplaceAnimation from './ReplaceAnimation.svelte'
   import ReplaceCollision from './ReplaceCollision.svelte'
@@ -62,7 +66,7 @@
     api.entry(cur).then(x => { if (cur === id) { d = x; missing = false } }).catch(() => { if (cur === id) missing = true })
   })
 
-  // The tabs are the things that decode from the file. Nothing decodes: the bytes are shown alone.
+  // The tabs are the things that decode from the file.
   const viewers = $derived.by(() => {
     const v: { id: string; label: string }[] = []
     if (!d) return v
@@ -73,11 +77,12 @@
     if (d.hvqm4) v.push({ id: 'movie', label: 'Movie' })
     if (d.text) v.push({ id: 'text', label: 'Text' })
     if (d.roster) v.push({ id: 'stats', label: 'Stats' })
+    if (['animation', 'pose', 'camera', 'code'].includes(d.about.view)) v.push({ id: d.about.view, label: 'View' })
     return v
   })
   // "text:12" opens the text at string 12
   const part = $derived(tab.split(':'))
-  const current = $derived(viewers.find(v => v.id === part[0])?.id ?? viewers[0]?.id ?? 'data')
+  const current = $derived(viewers.find(v => v.id === part[0])?.id ?? viewers[0]?.id ?? 'unknown')
   async function pick(t: string) { if (await setTab(t)) tab = t }
 
   // The one download the file's open part offers, in the format that part is.
@@ -128,8 +133,6 @@
     copying = false
     go('file', r.id!)
   }
-  // Data the game never loads is kept, but its files are shown with the rest.
-  const showDataInDetails = $derived(viewers.length > 0 && d?.archive === 'ZZZZ.dat')
 
   // Reads the file again after a change, and the whole archive list with it.
   async function reload() {
@@ -185,7 +188,8 @@
       {:else}<a href={to('files', folder)}>All files{folder ? ' · ' + folder : ''}</a>{/if}
     </div>
     <h1>{app.nameOf(d)}</h1>
-    <div class="dim">{facts}</div>
+    <p class="about">{unmade ? "The mod's build makes this file." : d.about.line}</p>
+    <div class="dim small">{facts}</div>
 
     <div class="row actions">
       {#if main}<a class="btn main-btn" href={main.href}>{main.label}</a>{/if}
@@ -272,16 +276,24 @@
         <TextView entry={d.id} find={part[1] ?? ''} />
       {:else if current === 'stats'}
         <StatsView entry={d.id} />
+      {:else if current === 'animation'}
+        <AnimationView entry={d.id} {canReplace} onchanged={reload} />
+      {:else if current === 'pose'}
+        <PoseView entry={d.id} />
+      {:else if current === 'camera'}
+        <CameraView entry={d.id} />
+      {:else if current === 'code'}
+        <CodeView entry={d.id} />
       {:else}
-        <DataView entry={d.id} size={d.size} />
+        <UnknownView {d} used={uses.length > 0} />
       {/if}
     </section>{/if}
 
     {#if !isAdded}<UsedBy {uses} {commit} />{/if}
 
     <details class="details block">
-      <summary>Details</summary>
-      <FileDetails {d} showData={showDataInDetails} />
+      <summary>Raw data</summary>
+      <FileDetails {d} />
     </details>
   {/if}
 </div>
@@ -295,6 +307,7 @@
   .main-btn:hover { color: #0b1a2e; text-decoration: none; }
   .more > summary, .details > summary { cursor: pointer; margin-top: 10px; }
   .details > summary { color: var(--dim); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; }
+  .about { margin: 0 0 4px; }
   .viewer { margin-top: 16px; }
   .swap { margin-top: 10px; }
 </style>

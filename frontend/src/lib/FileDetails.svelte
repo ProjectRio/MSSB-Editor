@@ -5,7 +5,7 @@
   import DataView from './DataView.svelte'
   import FileHex from './FileHex.svelte'
 
-  let { d, showData }: { d: EntryDetail; showData: boolean } = $props()
+  let { d }: { d: EntryDetail } = $props()
 
   let sub = $state<'info' | 'data' | 'hex'>('info')
 
@@ -32,13 +32,14 @@
 
 <div class="row subtabs">
   <button class:on={sub === 'info'} onclick={() => (sub = 'info')}>Info</button>
-  {#if showData}<button class:on={sub === 'data'} onclick={() => (sub = 'data')} title="the bytes laid out as a table">Data</button>{/if}
+  <button class:on={sub === 'data'} onclick={() => (sub = 'data')} title="the bytes laid out as a table">Data</button>
   <button class:on={sub === 'hex'} onclick={() => (sub = 'hex')}>Hex</button>
 </div>
 
 {#if sub === 'info'}
   <table>
     <tbody>
+      <tr><th>File number</th><td>{d.id}</td></tr>
       {#if d.path}<tr><th>Path</th><td><code>{d.path}</code></td></tr>{/if}
       <tr>
         <th>Archive</th>

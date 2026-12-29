@@ -32,7 +32,8 @@ pub struct Key {
     /// Field of view in radians, of a camera.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fov: Option<f32>,
-    /// Yaw and pitch in radians, of a camera without a target.
+    /// Yaw and pitch in radians, of a camera without a target. Yaw 0 looks along x, and a
+    /// quarter turn along z.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub angles: Option<[f32; 2]>,
 }

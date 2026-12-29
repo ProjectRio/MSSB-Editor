@@ -110,6 +110,13 @@ fn pose_tracks_find_the_shapes_they_ask_for() {
         }
     }
     println!("{found} files, nobody for {nobody:?}");
+    // a leftover that asks for more shapes than any face in the game has
+    assert!(
+        nobody
+            .iter()
+            .all(|p| p == "char/shared/handpose_event_set_29.dat"),
+        "{nobody:?}"
+    );
 }
 
 #[test]

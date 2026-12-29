@@ -27,6 +27,7 @@ pub const KINDS: [&str; 6] = [
 
 const WEIGHTED: u16 = 0x8000;
 const HOLD: u16 = 0x4000;
+const GRIP: u16 = 0x2000;
 const TIME: u16 = 0x0FFF;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -39,6 +40,9 @@ pub struct Key {
     /// The shape before stays until this key, with no mix in between.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub hold: bool,
+    /// The hand has hold of something from this key on (`updateSpecialBatAttach` in the decomp).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub grip: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -90,6 +94,7 @@ impl Tracks {
                         shape: end[1],
                         weight: (flags & WEIGHTED != 0).then_some(end[0]),
                         hold: flags & HOLD != 0,
+                        grip: flags & GRIP != 0,
                     })
                 })
                 .collect::<Result<Vec<_>>>()?;

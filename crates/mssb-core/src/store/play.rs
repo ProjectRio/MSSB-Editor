@@ -25,6 +25,9 @@ const MOST: f64 = 25.0;
 const MISSING: f64 = 4.0;
 /// A bone's number in a skeleton that has none for it.
 const NO_NUMBER: u16 = 0xFFFF;
+/// The characters whose hands are there only while they hold something: Monty Mole, Petey
+/// Piranha, Goomba and Paragoomba (`initSpecialHandBones` in the decomp).
+const GRIPS: [usize; 4] = [18, 38, 40, 41];
 
 /// A model that can be animated: a character's, or one of the unused ones.
 #[derive(Debug, Clone)]
@@ -72,6 +75,9 @@ pub struct Player {
     pub banks: BTreeMap<&'static str, String>,
     /// What it needs in its hands (`ModelOpts::parts`).
     pub parts: String,
+    /// The game draws its hands only while they hold something.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub grips: bool,
 }
 
 /// What a pose track moves.
@@ -221,6 +227,7 @@ impl Store {
             fit: None,
             banks: BTreeMap::new(),
             parts: parts.to_string(),
+            grips: false,
         }
     }
 
@@ -362,22 +369,19 @@ impl Store {
                 };
                 let parts: Vec<String> = parts.into_iter().flatten().collect();
                 let least = parts.iter().map(|p| self.part_shapes(b, p)).min();
-                if least.unwrap_or(0) < needs {
-                    why = Some(match least {
-                        None | Some(0) => format!(
-                            "{}'s hands have only one shape, so the track changes nothing on them.",
-                            b.name
-                        ),
-                        Some(n) => format!(
-                            "{}'s hands have {n} shapes, and the track asks for a shape {}.",
-                            b.name,
-                            needs - 1
-                        ),
-                    });
+                let grips = b.slot.is_some_and(|s| GRIPS.contains(&s));
+                if least.unwrap_or(0) < needs && !(grips && least.is_some()) {
+                    why = Some(format!(
+                        "{}'s hands have {} shapes, and the track asks for a shape {}.",
+                        b.name,
+                        least.unwrap_or(0).max(1),
+                        needs - 1
+                    ));
                     continue;
                 }
                 players.push(Player {
                     banks: self.banks_by_kind(b),
+                    grips,
                     ..self.player(b, true, &parts.join(","))
                 });
             }

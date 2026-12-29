@@ -531,7 +531,7 @@ fn rig(
     let mut animations = Vec::new();
     for rb in banks {
         let names = unique_names(&rb.bank.sequences);
-        for (seq, name) in rb.bank.sequences.iter().zip(names) {
+        for (number, (seq, name)) in rb.bank.sequences.iter().zip(names).enumerate() {
             if is_static(seq) {
                 continue; // a placeholder that holds the rest pose: nothing to play
             }
@@ -608,7 +608,7 @@ fn rig(
                 };
                 let mut anim = json!({"name": name, "samplers": samplers, "channels": channels});
                 if let Some(key) = &rb.key {
-                    anim["extras"] = json!({"bank": key});
+                    anim["extras"] = json!({"bank": key, "sequence": number});
                 }
                 animations.push(anim);
             }

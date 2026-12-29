@@ -41,7 +41,7 @@
   let bank = $state('')                     // animation bank shown in the viewer
   let clip = $state('')                     // and the animation
   let playedBank = $state('')
-  let clips = $state<{ name: string; frames: number; bank: string }[]>([])
+  let clips = $state<{ name: string; frames: number; bank: string; n: number }[]>([])
   let filesRead = $state(0)                 // counts the changed files, so that the viewer reads them again
 
   let seq = 0

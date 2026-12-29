@@ -9,17 +9,20 @@
   import type { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
   import { modelLoader } from './layers'
   import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js'
-  import { urls, type BankInfo, type ModelInfo } from './api'
+  import { urls, type BankInfo, type ModelInfo, type PoseTrack } from './api'
+  import { pose as showPose, type PoseOf } from './pose'
   import { collisionMesh, disposeScene, dress, isSky, ViewCamera, VIEW_HELP, type CollisionJson, type TagLegend } from './scene3d'
 
-  let { entry, models, banks = [], parts = [], variants = [], ownName = 'own colours', bank = $bindable(''), height = '65vh', pose = undefined, whole = false, overlay = undefined, props = [], animateProps = true, variant = $bindable(), section = $bindable(models[0]?.section ?? 0), clip = $bindable(''), playedBank = $bindable(''), clipList = $bindable([]), fill = false }: { entry: number; models: (Pick<ModelInfo, 'section' | 'meshes' | 'triangles'> & { title?: string })[]; banks?: BankInfo[]; parts?: string[]; variants?: { slot: number; name: string; entry?: number; model?: number }[]; ownName?: string; bank?: string; height?: string; pose?: number; whole?: boolean; overlay?: string; props?: SceneProp[]; animateProps?: boolean; variant?: number; section?: number; clip?: string; playedBank?: string; clipList?: { name: string; frames: number; bank: string }[]; fill?: boolean } = $props()
+  let { entry, models, banks = [], parts = [], variants = [], ownName = 'own colours', bank = $bindable(''), height = '65vh', pose = undefined, whole = false, overlay = undefined, props = [], animateProps = true, variant = $bindable(), section = $bindable(models[0]?.section ?? 0), clip = $bindable(''), playedBank = $bindable(''), clipList = $bindable([]), fill = false, holding = undefined, track = undefined, single = false }: { entry: number; models: (Pick<ModelInfo, 'section' | 'meshes' | 'triangles'> & { title?: string })[]; banks?: BankInfo[]; parts?: string[]; variants?: { slot: number; name: string; entry?: number; model?: number }[]; ownName?: string; bank?: string; height?: string; pose?: number; whole?: boolean; overlay?: string; props?: SceneProp[]; animateProps?: boolean; variant?: number; section?: number; clip?: string; playedBank?: string; clipList?: { name: string; frames: number; bank: string; n: number }[]; fill?: boolean; holding?: string; track?: { track: PoseTrack | null; of: PoseOf; grips: boolean }; single?: boolean } = $props()
+  // single: the page picks the one bank
+  // holding: what the hands start with (L_hand,R_bat); track: a pose track that plays along, see pose.ts
   // fill: as large as what it is in, on a page that picks the model, the colour and the animation itself
   // banks that animate the shown model: a prop pack's banks each belong to one of its models
   const shownBanks = $derived(banks.filter(b => b.model === undefined || b.model === null || b.model === section))
   let showLines = $state(false)   // the collision overlay hides the stadium; ask for it
   let lines: THREE.Group | null = null
   // what hangs on each wrist: '', 'hand', 'glove' or 'bat'; a character starts with its hands on
-  const defaultPart = (side: 'L' | 'R') => parts.includes(`${side}_hand`) ? 'hand' : ''
+  const defaultPart = (side: 'L' | 'R') => holding !== undefined ? (holding.split(',').find(p => p.startsWith(side + '_'))?.slice(2) ?? '') : parts.includes(`${side}_hand`) ? 'hand' : ''
   let left = $state(defaultPart('L'))
   let right = $state(defaultPart('R'))
   // the request: per-side mesh names joined by commas (L_hand,R_bat), '' for the body alone
@@ -47,6 +50,7 @@
   let seqT = 0                    // seconds into the sequence
   let seqIdx = $state(-1)         // the item whose action is playing
   let seqFrame = $state(0)
+  let clipNumber = new Map<string, number>()   // clip name -> its place in the bank
   let clipBank = $state(new Map<string, string>())   // clip name -> the bank key it came from
   const animKeys = $derived([...new Set([bank, ...seq.map(x => x.bank)].filter(Boolean))].sort().join(','))
   const seqClips = $derived(seq.map(x => clips.find(c => c.name === x.name)).filter((c): c is THREE.AnimationClip => !!c))
@@ -55,7 +59,7 @@
   // a page that changes the clip has to know its bank, which a sequence can take from another
   // while a changed file loads, the clip is still the one before
   $effect(() => { if (!clip) playedBank = ''; else if (clipBank.has(clip)) playedBank = clipBank.get(clip)! })
-  $effect(() => { clipList = clips.map(c => ({ name: c.name, frames: Math.round(c.duration * FPS), bank: clipBank.get(c.name) ?? '' })) })
+  $effect(() => { clipList = clips.map(c => ({ name: c.name, frames: Math.round(c.duration * FPS), bank: clipBank.get(c.name) ?? '', n: clipNumber.get(c.name) ?? 0 })) })
   // the page picked another
   $effect(() => { const c = clip; untrack(() => { if (fill && c && action && !seqOn && action.getClip().name !== c && clips.some(x => x.name === c)) pickClip(c) }) })
   // the loaded clips grouped by bank, the picked bank first
@@ -66,6 +70,7 @@
       .map(([k, cs]) => ({ key: k, label: banks.find(b => b.key === k)?.label ?? k, clips: cs }))
   })
   let frame = $state(0)
+  let loose = 0                   // the frame of a pose track that plays without an animation
   let msg = $state('')
   let renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera, controls: OrbitControls
   let root: THREE.Object3D | null = null
@@ -101,6 +106,10 @@
         if (seqT >= total) { if (seqLoop) seqT %= total; else { seqT = total; playing = false } }
         seqApply(seqT)
       } else if (mixer && playing) { mixer.update(dt * speed); if (action) frame = Math.round(action.time * FPS) }
+      if (track && root) {
+        if (!action && playing) loose = (loose + dt * speed * FPS) % Math.max(1, track.track?.frames ?? 1)
+        showPose(root, track.track, action ? action.time * FPS : loose, track.of, track.grips)
+      }
       if (animateProps) for (const g of propRoots.values()) for (const mx of (g.userData.mixers ?? []) as THREE.AnimationMixer[]) mx.update(dt)
       view.update(dt); renderer.render(scene, camera); requestAnimationFrame(tick)
     }
@@ -145,7 +154,7 @@
   function load(e: number, s: number, b: string, p: string, v?: number, k?: number) {
     const my = ++loads   // a slow answer to an earlier choice is dropped
     msg = 'loading…'
-    modelLoader().load(whole ? urls.scene(e) : urls.glb(e, s, b || undefined, p || undefined, v, k), g => {
+    modelLoader().load(whole ? urls.scene(e) : track ? urls.posed(e, s, b || undefined, p || undefined) : urls.glb(e, s, b || undefined, p || undefined, v, k), g => {
       if (my !== loads || !alive) return
       if (root) scene.remove(root)
       root = g.scene; scene.add(root)
@@ -153,7 +162,8 @@
       mixer = g.animations.length ? new THREE.AnimationMixer(root) : null
       action = null
       // which bank each clip came from (the server tags each animation with its bank key)
-      const raw = (g.parser.json.animations ?? []) as { extras?: { bank?: string } }[]
+      const raw = (g.parser.json.animations ?? []) as { extras?: { bank?: string; sequence?: number } }[]
+      clipNumber = new Map(g.animations.map((a, i) => [a.name, raw[i]?.extras?.sequence ?? i]))
       clipBank = new Map(g.animations.map((a, i) => [a.name, raw[i]?.extras?.bank ?? '']))
       // loading another bank for the sequence keeps the shown clip; picking a bank shows its first
       const keep = clipBank.get(clip) === bank ? clip : ''
@@ -295,7 +305,7 @@
       {#each models as m}<option value={m.section}>{m.title ?? m.meshes.join(', ')} ({m.triangles.toLocaleString()} tris)</option>{/each}
     </select>
   {/if}
-  {#if banks.length && !fill}
+  {#if banks.length && !fill && !single}
     <select bind:value={bank} title="Animation bank">
       <option value="">no animation</option>
       {#each shownBanks as b}<option value={b.key}>{b.label}{b.sequences ? ` · ${b.sequences} animations` : ''}</option>{/each}
@@ -337,7 +347,7 @@
         {#if clipGroups.length > 1}
           <optgroup label={g.label}>{#each g.clips as c}<option value={c.name}>{c.name} ({Math.round(c.duration * FPS)} frames)</option>{/each}</optgroup>
         {:else}
-          {#each g.clips as c}<option value={c.name}>{c.name} ({Math.round(c.duration * FPS)} frames)</option>{/each}
+          {#each g.clips as c}<option value={c.name}>{single ? shortName(c.name) : c.name} ({Math.round(c.duration * FPS)} frames)</option>{/each}
         {/if}
       {/each}
     </select>
