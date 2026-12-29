@@ -131,7 +131,7 @@ fn place(ix: &SourceIndex, s: &Symbol, off: u64) -> Option<String> {
         return None;
     }
     let count: u64 = s.dims.iter().map(|&d| d as u64).product();
-    if count == 0 || s.size % count != 0 {
+    if count == 0 || !s.size.is_multiple_of(count) {
         return None;
     }
     let unit = s.size / count;
