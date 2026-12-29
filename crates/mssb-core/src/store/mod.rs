@@ -457,6 +457,8 @@ impl Store {
             let path = self.paths.get(&e.id).map_or("", String::as_str);
             if path.contains("handpose_event_set") {
                 e.category = "face track".to_string();
+            } else if path == "data/camera_data_sets.dat" {
+                e.category = "camera data".to_string();
             } else if path.contains("char/") {
                 e.category = "hand-pose track".to_string();
             }

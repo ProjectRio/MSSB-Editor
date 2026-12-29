@@ -439,6 +439,7 @@ export function friendlyName(e: EntrySummary): string {
     if (p[1] === 'hand') return `${name.replace(/ [a-z]/g, m => m.toUpperCase())} hands` + (e.path.includes('debug') ? ' (debug viewer)' : '')
     return e.path.includes('/skin_test/') ? `${name} (skin test)` : name
   }
+  if (e.category === 'camera data') return 'Camera moves'
   const park = /^stadium\/(props\/)?(?!previews)([a-z_]+?)(?:_(minigame|practice))?\.dat$/.exec(e.path)
   if (park) {
     const name = park[2].split('_').map(w => w === 'dk' ? 'DK' : w[0].toUpperCase() + w.slice(1)).join(' ').replace(/^(Bowser|Wario|Peach|Yoshi)s?(?= )/, park[2].startsWith('bowsers') ? "Bowser's" : '$1')

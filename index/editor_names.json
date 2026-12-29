@@ -82,7 +82,7 @@
   "0x6c7b000": "Boot screens (health warning, Nintendo logo)",
   "0x0": "Hand and glove textures (vsSituations)",
   "0x6cf8800": "Character stats and preset line-ups (54 CharacterStats rows game.rel copies into inMemRoster, then 528 18-byte line-up records, 48 filled)",
-  "0x18ac7000": "Camera data sets (18 keyframe records + float tables, loaded into g_Camera by game.rel when its mode flag is set)",
+  "0x18ac7000": "Camera moves (315, for the game's scenes)",
   "0x18e3f000": "Challenge mode map and speech bubbles",
   "0x18e92800": "Challenge mode backgrounds (stadium, Bowser flag)",
   "0x18fe7000": "Captain artwork - Mario",
