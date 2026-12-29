@@ -162,7 +162,10 @@ export interface FenceProblem { text: string; at: number[] | null; picture: bool
 
 // Where the game's source uses a table of data, from the public decompilation.
 export interface CodeUse { file: string; line: number; fn: string | null }
-export interface FileUse { table: string; module: string; offset: number; file: string | null; line: number | null; debug: boolean; by: CodeUse[]; by_total: number }
+export interface TableRow { at: string; means: string | null }   // such as StadiumFiles[0]
+export interface FileUse { table: string; module: string; rows: TableRow[]; file: string | null; line: number | null; debug: boolean; by: CodeUse[]; by_total: number }
+// The name C code has for a file.
+export interface AssetName { name: string; header: string; line: number | null; original: string | null }
 export type Cell = number | string | null
 export interface TableInfo {
   key: string; name: string; here: string | null; title: string | null; group: string; module: string; file: string | null; line: number | null; type: string;
@@ -281,7 +284,7 @@ export const api = {
   musicRoot: (path: string) => j<{ root: string }>('/api/music/root?path=' + encodeURIComponent(path), { method: 'POST' }),
   musicInstall: (fd: FormData) => j<{ job: string }>('/api/music/install', { method: 'POST', body: fd }),
   modified: () => j<{ ids: number[]; edited: number[]; tables: string[]; clones: SlotInfo[] }>('/api/modified'),
-  uses: (id: number) => j<{ commit: string | null; uses: FileUse[] }>(`/api/entry/${id}/uses`),
+  uses: (id: number) => j<{ commit: string; asset: AssetName | null; uses: FileUse[] }>(`/api/entry/${id}/uses`),
   players: (id: number) => j<Shown>(`/api/entry/${id}/play`),
   cameraMoves: (id: number) => j<{ commit: string; moves: CameraMove[]; scenes: { name: string; moves: number[] }[] }>(`/api/entry/${id}/camera`),
   code: (id: number) => j<{ commit: string; files: { file: string; functions: string[] }[] }>(`/api/entry/${id}/code`),

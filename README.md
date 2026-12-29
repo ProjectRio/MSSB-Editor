@@ -32,14 +32,20 @@ More: [Choosing the game](docs/game-files.md).
 
 ## What you can edit
 
-- **Characters:** models, animations, colours, pictures, voices, stats and chemistry
-- **Stadiums and objects:** models, animations, walls and ground, pictures
+- **Characters:** models, animations, colours, pictures, voices, stats, chemistry, names and
+  menu pictures, all on the character's page
+- **Stadiums:** what stands in the park, the fence, how the ball bounces, fog and lights, music
+  and sounds, in a 3D view of the park
+- **Objects:** models and pictures
 - **Pictures:** every texture, from a PNG of any size
 - **Music:** the streamed music from any audio file, and the short songs through MIDI
 - **Sounds and voices**
 - **Text:** menus, messages and challenge mode lines
 - **Game values:** speeds, bounces, timing and thousands of other tables
 - **Files:** any file, in the game's own format
+
+A character or a stadium can also be replaced with a copy of another one. New characters and
+stadiums beside the game's own aren't possible yet.
 
 Changes can be undone, and every file can be put back to its original. The game's data
 can also be exported: models as glTF, COLLADA or OBJ, pictures as PNG, sounds and music

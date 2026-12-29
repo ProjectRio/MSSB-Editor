@@ -3,6 +3,7 @@
   import { api, urls, type RosterSounds } from './api'
   import { app } from './state.svelte'
   import { to } from './router.svelte'
+  import AssetName from './AssetName.svelte'
   import ReplaceSound from './ReplaceSound.svelte'
 
   let { sounds, onchanged }: { sounds: RosterSounds; onchanged: () => Promise<void> } = $props()
@@ -70,7 +71,7 @@
   {/each}
 </ul>
 <audio bind:this={player} onended={() => (playing = null)} style="display:none"></audio>
-<p class="small" title="MusyX sound-effect group {sounds.group}"><a href={urls.data(sounds.entry)}>Download the sound group</a> · <a href={to('file', sounds.entry)}>Open its file</a></p>
+<p class="small" title="MusyX sound-effect group {sounds.group}"><a href={urls.data(sounds.entry)}>Download the sound group</a> · <a href={to('file', sounds.entry)}>Open its file</a><br><AssetName id={sounds.entry} /></p>
 
 <style>
   ul { list-style: none; margin: 0; padding: 0; }

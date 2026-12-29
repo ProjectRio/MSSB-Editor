@@ -2,9 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use mssb_core::srcindex;
 use mssb_core::store::Store;
-use mssb_core::values::{uses, Change, Values};
+use mssb_core::values::{Change, Values};
+use mssb_core::{loaded, srcindex};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -91,6 +91,9 @@ pub fn get_uses(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
     // each release has an index of its own; one without gets an empty one
     let key = st.version.as_ref().map_or("", |v| v.key.as_str());
     let ix = srcindex::load(key)?;
-    let found = uses(&ix, &e.refs);
-    Resp::json(&json!({ "commit": ix.commit, "uses": found }))
+    Resp::json(&json!({
+        "commit": ix.commit,
+        "asset": loaded::name(st, e)?,
+        "uses": loaded::uses(&ix, &e.refs),
+    }))
 }

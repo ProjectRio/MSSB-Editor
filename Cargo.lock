@@ -2126,7 +2126,7 @@ dependencies = [
 
 [[package]]
 name = "mssb-core"
-version = "0.6.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "encoding_rs",
@@ -2148,7 +2148,7 @@ dependencies = [
 
 [[package]]
 name = "mssb-editor"
-version = "0.6.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "mssb-core",
@@ -2162,7 +2162,7 @@ dependencies = [
 
 [[package]]
 name = "mssbtool"
-version = "0.6.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "clap",

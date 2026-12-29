@@ -23,11 +23,28 @@ const CAMERA: [&str; 2] = [
     "src/game/match_setup/versus_screens.c",
 ];
 
+/// The header with the names of the files.
+pub const HEADER: &str = "include/main/file/assets.h";
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct CodeIndex {
     pub commit: String,
     pub modules: BTreeMap<String, Vec<SourceFile>>,
     pub scenes: Vec<Scene>,
+    /// The files of ZZZZ.dat that the game's code names.
+    #[serde(default)]
+    pub assets: Vec<Asset>,
+}
+
+/// The name C code has for one of the game's files.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Asset {
+    /// such as `stadium/mario_stadium.dat`
+    pub path: String,
+    /// such as `ASSET_STADIUM_MARIO_STADIUM`
+    pub name: String,
+    /// its line in [`HEADER`]
+    pub line: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -89,11 +106,40 @@ pub fn build(root: &Path, commit: String, key: &str) -> Result<CodeIndex> {
         let all = fs::read(&file).with_context(|| format!("reading {}", file.display()))?;
         text += &cver::active(&String::from_utf8_lossy(&all), version);
     }
+    let header = root.join(HEADER);
+    let header =
+        fs::read_to_string(&header).with_context(|| format!("reading {}", header.display()))?;
     Ok(CodeIndex {
         commit,
         modules,
         scenes: scenes(&text),
+        assets: assets(&header, version),
     })
+}
+
+/// The files' names in the part of the header for `version`. The path is in the comment.
+fn assets(header: &str, version: i64) -> Vec<Asset> {
+    let here = cver::active(header, version);
+    let mut out = Vec::new();
+    for (i, (line, code)) in header.lines().zip(here.lines()).enumerate() {
+        let name = code.strip_prefix("#define ");
+        let name = name.and_then(|c| c.split_whitespace().next());
+        let path = line.split_once("/* ").and_then(|(_, c)| {
+            let c = c.split_once(" */")?.0;
+            c.split([' ', ',']).next()
+        });
+        let (Some(name), Some(path)) = (name, path) else {
+            continue;
+        };
+        if name.contains("ASSET_") {
+            out.push(Asset {
+                path: path.to_string(),
+                name: name.to_string(),
+                line: i as u32 + 1,
+            });
+        }
+    }
+    out
 }
 
 fn hex(s: &str) -> Option<u64> {
@@ -262,6 +308,21 @@ mod tests {
         assert_eq!(files.len(), 2);
         assert_eq!(files[0].file, "src/game/a.c");
         assert_eq!(files[1].functions, ["two"]);
+    }
+
+    #[test]
+    fn reads_the_names_of_the_files() {
+        let header = "#if VERSION == VERSION_JP\n\
+            #define ASSET_TEX_A 0x0, 0x1 /* tex/a.dat */\n#else\n\
+            #define ASSET_ARAM_CHUNK_OFFSET 0x10\n\
+            #define ASSET_TEX_A 0x0, 0x2 /* tex/a.dat, dev: a.gpc */\n\
+            #define ARAM_ASSET_B 0x0, 0x3 /* aram/b.dat @ 0x00000020 */\n#endif\n";
+        let of = |key| assets(header, cver::build(key).unwrap().version);
+        let us = of("GYQE01");
+        let all: Vec<_> = us.iter().map(|a| (&*a.path, &*a.name, a.line)).collect();
+        let a = ("tex/a.dat", "ASSET_TEX_A", 5);
+        assert_eq!(all, [a, ("aram/b.dat", "ARAM_ASSET_B", 6)]);
+        assert_eq!((of("GYQJ01").len(), of("GYQJ01")[0].line), (1, 2));
     }
 
     #[test]

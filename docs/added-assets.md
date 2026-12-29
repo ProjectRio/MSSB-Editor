@@ -381,7 +381,7 @@ find added files. Build with the editor or `mssbtool decomp build`.
 
 ## Planned
 
-- **After v1.0:** new stadiums and characters. They need new rows in many
+- **Later:** new stadiums and characters. They need new rows in many
   of the code's tables, and a new character changes the save's layout. mssb-dtk's
   [Getting started](https://github.com/ProjectRio/mssb-dtk/blob/main/docs/getting_started.md#adding-a-character-or-a-stadium-what-the-compiler-will-point-to)
   explains how the compiler finds the tables that miss a row.

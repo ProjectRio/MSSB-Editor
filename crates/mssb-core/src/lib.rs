@@ -61,6 +61,7 @@ pub mod image;
 pub mod index;
 pub mod instruments;
 pub mod layout;
+pub mod loaded;
 pub mod menu_layout;
 pub mod midi;
 pub mod model_import;

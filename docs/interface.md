@@ -22,8 +22,8 @@ thing is, and never need to know which file it is in:
   files) puts a file of your own in the game, for your C code to load.
 - **A file's page**: what the file holds (model, pictures, sound, text or
   numbers), Download raw file, Replace, Duplicate, Restore, and
-  *Used by*: the tables that load the file and the functions that load them,
-  linked to mssb-dtk. Offsets, sections, the hex view and the Data view are
+  *In the decomp*: the name C code has for the file, its places in the game's
+  tables and the functions that load it, linked to mssb-dtk. Offsets, sections, the hex view and the Data view are
   under Raw data.
 - **Search** (top bar, or Ctrl+K): finds things by name, and files by path,
   id (`#91`), offset (`0x9504800`) or symbol.

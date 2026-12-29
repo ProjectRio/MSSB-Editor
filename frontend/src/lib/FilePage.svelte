@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api, urls, kb, type EntryDetail, type FileUse } from './api'
+  import { api, urls, kb, type AssetName, type EntryDetail, type FileUse } from './api'
   import { app } from './state.svelte'
   import { router, to, go, setTab } from './router.svelte'
   import { kindOf } from './places'
@@ -19,7 +19,7 @@
   import FileAudio from './FileAudio.svelte'
   import FileSongs from './FileSongs.svelte'
   import FileDetails from './FileDetails.svelte'
-  import UsedBy from './UsedBy.svelte'
+  import InDecomp from './InDecomp.svelte'
   import AddedFile from './AddedFile.svelte'
   import AddedDialog from './AddedDialog.svelte'
   import MovedNotice from './MovedNotice.svelte'
@@ -32,7 +32,8 @@
   let d = $state<EntryDetail | null>(null)
   let missing = $state(false)
   let uses = $state<FileUse[]>([])
-  let commit = $state<string | null>(null)
+  let asset = $state<AssetName | null>(null)
+  let commit = $state('')   // of the decomp the index was made from; none for a release without one
   let tab = $state(router.tab)
   let section = $state(0)   // the model that the viewer shows
   let bank = $state('')     // and its animations
@@ -48,12 +49,12 @@
   $effect(() => {
     const cur = id
     if (isBuilt) void app.version // a build makes it again
-    d = null; missing = false; uses = []; commit = null; bank = clip = ''
+    d = null; missing = false; uses = []; asset = null; commit = ''; bank = clip = ''
     rawNote = null; restoreNote = null; exportNote = null
     // an id that is not a whole number (file/79/text) is no file at all
     if (!Number.isInteger(cur)) { missing = true; return }
     api.entry(cur).then(x => { if (cur === id) { section = x.models[0]?.section ?? 0; d = x } }).catch(() => { if (cur === id) missing = true })
-    api.uses(cur).then(r => { if (cur === id) { uses = r.uses ?? []; commit = r.commit } }).catch(() => {})
+    api.uses(cur).then(r => { if (cur === id) { uses = r.uses; asset = r.asset; commit = r.commit } }).catch(() => {})
   })
 
   // Undo changed something: the same file again, with the page left as it is.
@@ -291,7 +292,7 @@
       {/if}
     </section>{/if}
 
-    {#if !isAdded}<UsedBy {uses} {commit} />{/if}
+    {#if commit}<InDecomp {d} {asset} {uses} {commit} />{/if}
 
     <details class="details block">
       <summary>Raw data</summary>

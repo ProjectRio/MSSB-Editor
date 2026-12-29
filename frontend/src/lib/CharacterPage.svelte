@@ -15,6 +15,7 @@
   import FileTextures from './FileTextures.svelte'
   import Inspector from './Inspector.svelte'
   import ModelViewer from './ModelViewer.svelte'
+  import AssetName from './AssetName.svelte'
   import PartList from './PartList.svelte'
   import PictureGrid from './PictureGrid.svelte'
   import ReplaceAnimation from './ReplaceAnimation.svelte'
@@ -446,6 +447,7 @@
   const bad = $derived(stats && rowOf(slot) ? stats.names.filter((_, i) => chem(stat('chemistry.' + i)) === 'bad') : [])
   const flags = $derived(stats && rowOf(slot) ? stat('fielding_flags') : 0)
   const bankList = $derived(d?.banks.filter(b => 'anim:' + (b.category || 'other') === picked) ?? [])
+  const bankFile = $derived(bankList.find(b => b.key === bank)?.entry)
   const bankClips = $derived(clips.filter(c => c.bank === bank))
   const clipName = (n: string) => n.split(' / ').pop() ?? n
 </script>
@@ -543,7 +545,7 @@
             {#if picked === 'body'}<p class="dim small">The game shows the simpler model for players farther away, such as the pitcher. Replace changes the one that is shown.</p>{/if}
             {#if model && shownEntry !== null}
               {#if app.canEdit}<ReplaceModel id={shownEntry} section={model.section} copies={modelFile?.copies ?? []} onchanged={fileChanged} />{:else}<a class="btn" href={urls.glb(shownEntry, model.section)}>Download this model (.glb)</a>{/if}
-              <p class="small"><a href={to('file', shownEntry)}>Open its file</a></p>
+              <p class="small"><a href={to('file', shownEntry)}>Open its file</a><br><AssetName id={shownEntry} /></p>
             {/if}
           {:else if picked === 'textures'}
             <div class="show">
@@ -553,7 +555,7 @@
             <p class="dim small">The game shows the far-away model for players farther away, such as the pitcher. It has textures of its own.</p>
             {#if tex}
               {#key tex.id}<FileTextures d={tex} onchanged={fileChanged} />{/key}
-              <p class="small"><a href={to('file', tex.id)}>Open their file</a></p>
+              <p class="small"><a href={to('file', tex.id)}>Open their file</a><br><AssetName id={tex.id} /></p>
             {/if}
           {:else if picked.startsWith('anim:')}
             {#if bankList.length > 1}
@@ -562,6 +564,7 @@
             <div class="clips" role="group" aria-label="Animations">
               {#each bankClips as c (c.name)}<button class:on={clip === c.name} aria-pressed={clip === c.name} onclick={() => (clip = c.name)}><span>{clipName(c.name)}</span><span class="dim small">{c.frames} frames</span></button>{:else}<p class="dim small">loading…</p>{/each}
             </div>
+            {#if bankFile !== undefined}<p class="small"><AssetName id={bankFile} /></p>{/if}
             {#if router.tab === 'animation' && app.canAdd}<p class="guide small">Play the animation that yours starts from. Then press <b>Add a new animation…</b> below.</p>{/if}
             {#if app.canEdit && clip && playedBank && isBody && model}
               <ReplaceAnimation id={model.entry} section={model.section} bank={playedBank} {clip} onchanged={fileChanged} />
