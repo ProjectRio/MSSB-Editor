@@ -27,9 +27,11 @@ use crate::{
     project::Project, thumbs,
 };
 
+pub mod about;
 pub mod added;
 pub mod media;
 pub mod models;
+pub mod play;
 pub mod songs;
 pub mod sounds;
 pub mod textures;
@@ -247,6 +249,7 @@ impl Store {
             st.project = Some(p);
         }
         st.refine_kinds();
+        st.name_tracks();
         st.refresh_added();
         Ok(st)
     }
@@ -443,6 +446,19 @@ impl Store {
                     e.disc_size = d;
                     e.size = s;
                 }
+            }
+        }
+    }
+
+    /// Pose tracks by what they move. The unused ones are in no table that says so.
+    fn name_tracks(&mut self) {
+        let data = |e: &&mut Entry| e.kind == "unknown" && e.archive == "ZZZZ.dat";
+        for e in self.entries.iter_mut().filter(data) {
+            let path = self.paths.get(&e.id).map_or("", String::as_str);
+            if path.contains("handpose_event_set") {
+                e.category = "face track".to_string();
+            } else if path.contains("char/") {
+                e.category = "hand-pose track".to_string();
             }
         }
     }

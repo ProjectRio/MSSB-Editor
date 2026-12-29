@@ -7,6 +7,7 @@ use std::process::Command;
 
 use anyhow::{Context, Result};
 
+use mssb_core::codeindex;
 use mssb_core::config::package_data_dir;
 use mssb_core::soundnames::{self, SoundNames};
 use mssb_core::srcindex::{self, SourceIndex};
@@ -72,6 +73,10 @@ pub fn update_source_index(folder: PathBuf) -> Result<()> {
     let commit = commit_of(&folder)?;
     for key in srcindex::VERSIONS {
         update_one(&folder, commit.clone(), key)?;
+        let code = codeindex::build(&folder, commit.clone(), key)?;
+        let mut text = serde_json::to_string(&code)?;
+        text.push('\n');
+        fs::write(codeindex::path(key), text)?;
     }
     update_sound_names(&folder)
 }

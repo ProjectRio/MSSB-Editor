@@ -42,6 +42,7 @@ fn model_opts(req: &Req) -> ModelOpts {
         parts,
         variant: number("variant"),
         pose: number("pose"),
+        shapes: req.flag("shapes"),
     }
 }
 

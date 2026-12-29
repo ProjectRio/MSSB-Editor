@@ -46,6 +46,8 @@ pub(crate) struct Cache {
     pub(crate) glb: BlobCache,
     /// Park number -> its detail (Python `_stadium_cache`).
     pub(crate) stadium: Mutex<HashMap<usize, Arc<stadiums::Detail>>>,
+    /// The models that animations can play on.
+    pub(super) bodies: Mutex<Option<Arc<Vec<super::play::Body>>>>,
 }
 
 impl Default for Cache {
@@ -53,6 +55,7 @@ impl Default for Cache {
         Cache {
             glb: Mutex::new(Lru::new(8)),
             stadium: Mutex::new(HashMap::new()),
+            bodies: Mutex::new(None),
         }
     }
 }
@@ -63,6 +66,7 @@ impl Cache {
     pub(crate) fn forget_all(&self) {
         lock(&self.glb).retain(|_| false);
         lock(&self.stadium).clear();
+        *lock(&self.bodies) = None;
     }
 }
 
@@ -75,6 +79,9 @@ pub struct ModelOpts {
     pub parts: String,
     pub variant: Option<usize>,
     pub pose: Option<usize>,
+    /// Everything that a pose track can change: the shapes of the parts, and the texture
+    /// coordinates of each shape (`gltf::Coords`). For the editor's own view.
+    pub shapes: bool,
 }
 
 /// One GeoPalette section's summary (Python `models`).
@@ -735,6 +742,77 @@ impl Store {
         Ok(out)
     }
 
+    /// The texture coordinates that the shapes of GeoPalette `section` change, by object: a
+    /// character looks elsewhere and closes its eyes this way.
+    fn coord_shapes(&self, e: &Entry, section: usize) -> Result<HashMap<usize, gltf::Coords>> {
+        let mut out = HashMap::new();
+        let s = self.info(e)?.sections[section].clone();
+        let data = self.data(e)?;
+        let (Ok(Some(all)), Ok(p)) = (
+            self.morph(e, section),
+            Palette::read(span(&data, s.offset, s.offset + s.size)),
+        ) else {
+            return Ok(out);
+        };
+        for moved in &all.moved {
+            let Target::Coords(object) = moved.target else {
+                continue;
+            };
+            let object = usize::from(object);
+            let Some(set) = p.objects.get(object).and_then(|o| o.coords.first()) else {
+                continue;
+            };
+            let scale = f64::from(1u32 << (set.array.format & 0xF));
+            let at = |i: usize| {
+                let shape = |s| {
+                    let v = moved.at(i, s).unwrap_or_default();
+                    [0, 1].map(|c| v.get(c).map_or(0.0, |&v| f64::from(v) / scale))
+                };
+                (0..all.shapes).map(shape).collect()
+            };
+            let places = moved.values.keys().map(|&i| usize::from(i));
+            out.insert(
+                object,
+                gltf::Coords {
+                    shapes: all.shapes,
+                    sudden: moved.sudden,
+                    places: places.map(|i| (i, at(i))).collect(),
+                },
+            );
+        }
+        Ok(out)
+    }
+
+    /// The shapes of the parts in `m`, which `export_model` puts after the body's own meshes.
+    fn part_moves(&self, e: &Entry, opts: &ModelOpts, m: &Model, moves: &mut Moves) -> Result<()> {
+        let want = Store::part_choices(&opts.parts);
+        let mut parts = Vec::new();
+        for p in self.parts(e)? {
+            if let Some(&bat) = want.get(&p.name) {
+                let count = self.part_meshes(&p, bat)?.0.len();
+                parts.push((p, count));
+            }
+        }
+        let count: usize = parts.iter().map(|p| p.1).sum();
+        let mut first = m.meshes.len().saturating_sub(count);
+        for (p, count) in parts {
+            let x = self.get(&p.entry.to_string())?;
+            let geo = |s: &&Section| s.kind == "geopalette";
+            let found = self.info(x)?.sections.iter().find(geo).map(|s| s.index);
+            let meshes = m.meshes.get(first..first + count).unwrap_or_default();
+            if let Some(section) = p.section.or(found) {
+                let part = Model {
+                    meshes: meshes.to_vec(),
+                };
+                for (i, s) in self.moves(x, section, &part)?.shapes {
+                    moves.shapes.insert(first + i, s);
+                }
+            }
+            first += count;
+        }
+        Ok(())
+    }
+
     /// The bone weights of the body mesh in GeoPalette `section`.
     pub fn skin_weights(&self, e: &Entry, section: usize) -> Result<Option<SkinWeights>> {
         Ok(self.skin(e, section)?.map(|s| skin::four(&s.weights())))
@@ -1295,15 +1373,19 @@ impl Store {
             e.id,
             section as i64,
             format!(
-                "{}|{:?}|{}|{:?}|{:?}",
-                opts.rig, bank_keys, opts.parts, opts.variant, opts.pose
+                "{}|{:?}|{}|{:?}|{:?}|{}",
+                opts.rig, bank_keys, opts.parts, opts.variant, opts.pose, opts.shapes
             ),
         );
         if let Some(g) = lock(&self.models.glb).get(&key) {
             return Ok(g);
         }
         let (m, pngs, modes, bones) = self.export_model(e, section, opts)?;
-        let moves = self.moves(e, section, &m)?;
+        let mut moves = self.moves(e, section, &m)?;
+        if opts.shapes {
+            moves.coords = self.coord_shapes(e, section)?;
+            self.part_moves(e, opts, &m, &mut moves)?;
+        }
         let g = if !bones.is_empty() {
             let mut owned: Vec<(String, anim::Bank, String)> = Vec::new();
             for k in &bank_keys {

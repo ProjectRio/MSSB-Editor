@@ -803,6 +803,7 @@ fn mesh_primitives(
         let mut joints: Vec<[u16; 4]> = Vec::new();
         let mut weights: Vec<[f64; 4]> = Vec::new();
         let mut from: Vec<usize> = Vec::new();
+        let mut places: Vec<Option<usize>> = Vec::new();
         let any_key = |f: fn(&Key) -> bool| d.tris.iter().flatten().any(f);
         // vertex colours carry the baked lighting; a single colour for the whole mesh is left out
         let has_n = !m.normals.is_empty() && any_key(|v| v.1.is_some());
@@ -826,6 +827,7 @@ fn mesh_primitives(
                     vmap.insert((*key, second, third), s);
                     pos.push(m.positions[p]);
                     from.push(p);
+                    places.push(key.2);
                     if Some(mi) == skinned {
                         let mut ws4 = [(0u16, 0.0f64); 4];
                         let ws: Vec<(u16, f64)> = moves
@@ -915,6 +917,21 @@ fn mesh_primitives(
                 "TEXCOORD_0".into(),
                 json!(w.add_accessor(view, uv.len(), FLOAT, "VEC2", None)),
             );
+        }
+        if let Some(c) = moves.coords.get(&mi).filter(|_| has_t) {
+            for shape in 0..c.shapes {
+                let at = |(own, i): (&[f64; 2], &Option<usize>)| {
+                    let moved = i.and_then(|i| c.places.get(&i)?.get(shape));
+                    *moved.unwrap_or(own)
+                };
+                let all = uv.iter().zip(&places).flat_map(at);
+                let blob: Vec<u8> = all.flat_map(|c| (c as f32).to_le_bytes()).collect();
+                let view = w.add_view(&blob, Some(TARGET_ARRAY_BUFFER));
+                attrs.insert(
+                    format!("_UV_SHAPE{shape}"),
+                    json!(w.add_accessor(view, uv.len(), FLOAT, "VEC2", None)),
+                );
+            }
         }
         // glTF wants no gap in the numbers: a third set always comes with a second
         let sets = [
@@ -1037,6 +1054,17 @@ pub struct Shapes {
     pub points: HashMap<usize, Vec<[[f64; 3]; 2]>>,
 }
 
+/// The texture coordinates of a mesh in each of its shapes. glTF viewers can't change these, so
+/// each shape's are in an attribute of their own, `_UV_SHAPE0` and so on, for the editor's view.
+#[derive(Debug, Clone, Default)]
+pub struct Coords {
+    pub shapes: usize,
+    /// They go from one shape to the next at once.
+    pub sudden: bool,
+    /// By place in the mesh's `uvs`: where each shape has it.
+    pub places: HashMap<usize, Vec<[f64; 2]>>,
+}
+
 /// The name of a shape in a glTF file.
 pub fn shape_name(number: usize) -> String {
     format!("shape {number}")
@@ -1049,6 +1077,8 @@ pub struct Moves {
     pub skin: SkinWeights,
     /// by mesh
     pub shapes: HashMap<usize, Shapes>,
+    /// by mesh
+    pub coords: HashMap<usize, Coords>,
 }
 
 /// Binary glTF 2.0 of a model: one primitive per draw with its textures
@@ -1089,6 +1119,10 @@ pub fn to_glb(
                 let names: Vec<String> = s.numbers.iter().map(|&n| shape_name(n)).collect();
                 mesh["weights"] = json!(vec![0.0; names.len()]);
                 mesh["extras"] = json!({"targetNames": names});
+            }
+            if let Some(c) = moves.coords.get(&mi) {
+                mesh["extras"]["uvShapes"] = json!(c.shapes);
+                mesh["extras"]["uvSudden"] = json!(c.sudden);
             }
             meshes.push(mesh);
             nodes.push(json!({"mesh": meshes.len() - 1, "name": name}));

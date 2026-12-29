@@ -59,6 +59,7 @@ pub fn entry_detail(st: &Store, e: &Entry) -> anyhow::Result<Value> {
     let mut d = entry_summary(e, Some(st));
     let fi = st.info(e)?;
     d.insert("file_kind".into(), json!(fi.kind));
+    d.insert("about".into(), json!(st.about(e)?));
     d.insert("hvqm4".into(), json!(fi.hvqm4));
     let sections: Vec<Value> = fi
         .sections
