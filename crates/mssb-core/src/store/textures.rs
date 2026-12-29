@@ -35,10 +35,12 @@ impl Store {
         }
         let now = formats::identify(&data)?;
         let same = texedit::only_moved(&data, &now, &original, &was)?;
-        Ok(Some(if same {
-            Change::Restore
-        } else {
-            Change::Write(Arc::new(data))
-        }))
+        if same {
+            return Ok(Some(Change::Restore));
+        }
+        if let Some(shorter) = texedit::as_laid_out(&data, &now, &original, &was)? {
+            data = shorter;
+        }
+        Ok(Some(Change::Write(Arc::new(data))))
     }
 }

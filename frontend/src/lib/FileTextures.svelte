@@ -72,6 +72,7 @@
           ? ` Your picture was made smaller to fit: ${t.source_width}×${t.source_height} to ${t.width}×${t.height}.${keepSize ? '' : ' Tick "keep the PNG\'s size" to use it as it is.'}`
           : ` Your picture was made larger to fit: ${t.source_width}×${t.source_height} to ${t.width}×${t.height}.`
       }
+      if (t.shades_lost) size += ' It shares its shades with other pictures of this file, and they lack some that yours has. The nearest ones were used, so check how it looks.'
       const facts = [t.fmt]
       if (t.levels > 1) facts.push(`${t.levels} mip levels`)
       if (t.palette) facts.push(`${t.palette}-colour palette`)

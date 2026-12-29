@@ -19,7 +19,7 @@ use serde_json::{json, Value};
 
 use crate::formats::{FileInfo, Section, Texture};
 use crate::gx::{self, Rgba};
-use crate::{image, rebase};
+use crate::{formats, image, rebase};
 
 /// Pixel data for every level, the TLUT bytes (if any), the summary and the pixel size.
 pub type EncodedTexture = (Vec<u8>, Option<Vec<u8>>, Replaced, usize);
@@ -41,6 +41,8 @@ pub struct Replaced {
     pub palette: usize,
     /// bytes of the encoding the table has no room for (see `reserved_span`)
     pub truncated: usize,
+    /// the texture kept a palette it shares, which lacks shades that the image has
+    pub shades_lost: bool,
 }
 
 impl Replaced {
@@ -57,6 +59,7 @@ impl Replaced {
             "resized": self.resized,
             "palette": self.palette,
             "truncated": self.truncated,
+            "shades_lost": self.shades_lost,
         })
     }
 }
@@ -152,6 +155,7 @@ pub fn encode_texture(t: &Texture, rgba: &[u8], w: usize, h: usize) -> Result<En
         resized,
         palette,
         truncated: 0,
+        shades_lost: false,
     };
     Ok((out, tlut, info, size))
 }
@@ -227,6 +231,36 @@ pub fn replace_texture(
     Ok((out, info))
 }
 
+/// Whether texture `n` shares its palette with other pictures and that palette can't hold
+/// colours, only shades from black to white.
+pub fn shares_grey_palette(fi: &FileInfo, n: usize) -> bool {
+    let texs = fi.all_textures();
+    let Some(&(sec, t)) = texs.get(n) else {
+        return false;
+    };
+    let siblings = sec.map_or(&fi.textures, |s| &s.textures);
+    t.mips == 0
+        && t.tlut_count != 0
+        && t.tlut_fmt == gx::GX_TL_IA8
+        && siblings.iter().any(|o| {
+            o.tlut_count != 0 && o.tlut_offset == t.tlut_offset && o.data_offset != t.data_offset
+        })
+}
+
+/// Whether many of the pixels that can be seen are much lighter or darker in `now`.
+fn shades_lost(was: &[u8], now: &[Rgba]) -> bool {
+    let light =
+        |c: &[u8]| (299 * u32::from(c[0]) + 587 * u32::from(c[1]) + 114 * u32::from(c[2])) / 1000;
+    let (mut seen, mut off) = (0, 0);
+    for (a, b) in was.as_chunks::<4>().0.iter().zip(now) {
+        if a[3] >= 128 {
+            seen += 1;
+            off += usize::from(light(a).abs_diff(light(b)) > 64);
+        }
+    }
+    off * 50 > seen
+}
+
 /// Like [`replace_texture`] at the size the texture has, but with the palette it has: each pixel
 /// gets the nearest colour of that. The file keeps its size, also when others use the palette.
 pub fn replace_in_palette(
@@ -234,7 +268,7 @@ pub fn replace_in_palette(
     fi: &FileInfo,
     n: usize,
     image_png: &[u8],
-) -> Result<(Vec<u8>, (usize, usize))> {
+) -> Result<(Vec<u8>, Replaced)> {
     let texs = fi.all_textures();
     let &(sec, t) = texs.get(n).ok_or_else(|| anyhow!("no texture {n}"))?;
     let (here, Some(palette)) = stored(data, fi, sec, t)? else {
@@ -251,7 +285,20 @@ pub fn replace_in_palette(
     let at = t.abs_data_offset();
     let mut out = data.to_vec();
     out[at..at + len].copy_from_slice(&pixels[..len]);
-    Ok((out, (w, h)))
+    let shown = gx::decode(t.fmt, t.width, t.height, &pixels, Some(&palette))?;
+    let info = Replaced {
+        n,
+        width: t.width,
+        height: t.height,
+        fmt: t.fmt_name(),
+        levels: 1,
+        source_size: (w, h),
+        resized: (w, h) != (t.width, t.height),
+        palette: palette.len(),
+        truncated: pixels.len() - len,
+        shades_lost: shades_lost(&rgba, shown.as_chunks::<4>().0),
+    };
+    Ok((out, info))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -397,6 +444,31 @@ pub fn only_moved(data: &[u8], fi: &FileInfo, original: &[u8], was: &FileInfo) -
     Ok(same && changed_textures(data, fi, original, was)?.is_empty())
 }
 
+/// The same file laid out as the original, which has no room for palettes that nothing uses any
+/// more. None when a texture needs its own size or palette, or something else was changed.
+pub fn as_laid_out(
+    data: &[u8],
+    fi: &FileInfo,
+    original: &[u8],
+    was: &FileInfo,
+) -> Result<Option<Vec<u8>>> {
+    let (now, old) = (fi.all_textures(), was.all_textures());
+    let mut out = original.to_vec();
+    for n in changed_textures(data, fi, original, was)? {
+        let ((sec, t), (os, o)) = (now[n], old[n]);
+        let (pixels, palette) = stored(data, fi, sec, t)?;
+        let (there, original_palette) = stored(original, was, os, o)?;
+        if !same_shape(t, o) || palette != original_palette {
+            return Ok(None);
+        }
+        let len = pixels.len().min(there.len());
+        let at = o.base + o.data_offset;
+        out[at..at + len].copy_from_slice(&pixels[..len]);
+    }
+    let made = formats::identify(&out)?;
+    Ok(only_moved(data, fi, &out, &made)?.then_some(out))
+}
+
 /// The file with texture `n` as it is in the original, byte for byte.
 pub fn restore_texture(
     data: &[u8],
@@ -438,7 +510,6 @@ pub fn restore_texture(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::formats;
 
     fn noise(w: usize, h: usize, seed: u64) -> Vec<u8> {
         // a small LCG: any fixed pseudo-random bytes will do
@@ -694,6 +765,49 @@ mod tests {
         )
         .unwrap();
         assert_eq!(same.len(), cont.len());
+    }
+
+    #[test]
+    fn a_shared_grey_palette_can_be_kept() {
+        // two pictures with one palette of 16 shades of white, from nothing to full
+        let c4 = gx::GX_TF_C4;
+        let mut table = texture_file(&[(16, 8, c4, 0, 0, 16), (16, 8, c4, 0, 0, 16)]);
+        let fi = formats::identify(&table).unwrap();
+        assert!(!shares_grey_palette(&fi, 1));
+        let at = fi.textures[0].tlut_offset;
+        for i in 0..16 {
+            table[at + 2 * i] = 17 * i as u8;
+            table[at + 2 * i + 1] = 255;
+        }
+        table.copy_within(8..12, 0x20 + 8);
+        let fi = formats::identify(&table).unwrap();
+        assert!(shares_grey_palette(&fi, 0) && shares_grey_palette(&fi, 1));
+        assert!(!shares_grey_palette(&fi, 2));
+
+        let white: Vec<u8> = (0..16 * 8)
+            .flat_map(|i| [255, 255, 255, if i % 16 < 8 { 255 } else { 0 }])
+            .collect();
+        let png = gx::to_png(16, 8, &white).unwrap();
+        let (new, info) = replace_in_palette(&table, &fi, 1, &png).unwrap();
+        assert_eq!(new.len(), table.len());
+        assert!(!info.shades_lost && !info.resized);
+        assert_eq!(fi.textures[1].decode_rgba(&new).unwrap(), white);
+        assert_eq!(
+            fi.textures[0].decode_rgba(&new).unwrap(),
+            fi.textures[0].decode_rgba(&table).unwrap()
+        );
+        // otherwise it gets a palette of its own
+        let (own, _) = replace_texture(&table, &fi, 1, &png, false).unwrap();
+        assert!(!shares_grey_palette(&formats::identify(&own).unwrap(), 1));
+
+        // the palette has no black
+        let black = gx::to_png(16, 8, &[0, 0, 0, 255].repeat(16 * 8)).unwrap();
+        let (_, info) = replace_in_palette(&table, &fi, 1, &black).unwrap();
+        assert!(info.shades_lost);
+        // a palette for colours isn't kept
+        table[0x20 + 30] = 2;
+        let fi = formats::identify(&table).unwrap();
+        assert!(!shares_grey_palette(&fi, 1));
     }
 
     #[test]

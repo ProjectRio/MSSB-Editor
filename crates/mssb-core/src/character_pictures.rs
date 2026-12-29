@@ -355,8 +355,8 @@ pub fn replace(st: &Store, cid: usize, slot: usize, id: &str, png: &[u8]) -> Res
         let e = st.by_id(p.entry).context("the file is gone")?;
         let (data, info) = (st.data(e)?, st.info(e)?);
         let new = if picture.id == "name" {
-            let (new, size) = texedit::replace_in_palette(&data, &info, p.n, png)?;
-            source = size;
+            let (new, made) = texedit::replace_in_palette(&data, &info, p.n, png)?;
+            source = made.source_size;
             new
         } else {
             let (new, made) = texedit::replace_texture(&data, &info, p.n as i64, png, false)?;

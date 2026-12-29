@@ -58,7 +58,7 @@ export interface MusicInfo { root: string | null; tracks: Track[]; backends: str
 export interface Job { id: string; state: 'running' | 'done' | 'error' | 'stopped'; progress: number; note?: string; error?: string; result?: any; dest?: string; track?: string; log?: string[] }
 export interface EmulatorState { path: string | null; configured: boolean; exists: boolean; whole: boolean }
 export interface ReplaceResult { path?: string; offset: number; disc_size: number; size: number; in_place: boolean; descriptors: number }
-export interface ReplacedTexture { n: number; width: number; height: number; fmt: string; levels: number; source_width: number; source_height: number; resized: boolean; palette: number; truncated: number }
+export interface ReplacedTexture { n: number; width: number; height: number; fmt: string; levels: number; source_width: number; source_height: number; resized: boolean; palette: number; truncated: number; shades_lost: boolean }
 export interface SlotInfo { slot: number; name: string; clone_of: number | null; clone_of_name: string | null; copy: boolean | null; inplace: number }
 export interface CloneResult { source: number; target: number; copy: boolean; copied: number; inplace: string[]; shared: number; appended_bytes: number; source_name: string; target_name: string }
 export interface MovieInfo { ready: boolean; helper: boolean; job: string | null; ffmpeg: boolean; mp4_job: string | null; frames_size?: number; width?: number; height?: number; frames?: number; fps?: number; sample_rate?: number }

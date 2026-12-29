@@ -1110,6 +1110,31 @@ fn menu_pictures() {
     uploaded(&format!("{luigi}/replace"), &[], "a.png", &made);
     assert_eq!(get_json("/api/moved"), place);
     post("/api/undo", &json!({}));
+    // nor when they are replaced on the file's own page, where one that needs colours still gets a
+    // palette, and the page of the game says that it moves the code
+    if get_json("/api/game")["version"] == "GYQE01" {
+        let file = one(1, 1, "name")["places"][0]["entry"].clone();
+        let size = || get(&format!("/api/entry/{file}/data")).len();
+        let was = size();
+        let replace = |n: usize| {
+            let path = format!("/api/entry/{file}/tex/{n}/replace");
+            uploaded(&path, &[], "a.png", &made)["texture"]["shades_lost"].clone()
+        };
+        assert_eq!([replace(1), replace(2)], [json!(true), json!(true)]);
+        assert_eq!(size(), was);
+        assert_eq!(get_json("/api/moved"), place);
+        assert_eq!([replace(83), replace(84)], [json!(false), json!(false)]);
+        assert_ne!(get_json("/api/moved"), place);
+        // once they are back, the names that are still changed don't keep the file longer
+        for n in [84, 83] {
+            post(&format!("/api/entry/{file}/tex/{n}/restore"), &json!({}));
+        }
+        assert_eq!(get_json("/api/moved"), place);
+        assert_eq!(size(), was);
+        assert!([1, 2].iter().all(|&c| !changed(c).is_empty()));
+        (0..6).for_each(|_| drop(post("/api/undo", &json!({}))));
+        assert_eq!(get_json("/api/moved"), place);
+    }
     assert_eq!(changed(4), Vec::<Value>::new());
     post(&format!("{name}/restore"), &json!({}));
     assert_eq!(changed(13), [json!([13, "side"])]);
