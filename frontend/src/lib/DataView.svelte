@@ -1,5 +1,5 @@
 <script lang="ts">
-  // A structured look at a file nothing decodes: bytes laid out in rows of a
+  // A structured look at the bytes of a file: they are laid out in rows of a
   // stride (guessed from how the bytes repeat) and read as bytes, shorts,
   // words or floats per column.
   import { api, hex, type StructInfo } from './api'
@@ -87,7 +87,7 @@
   <button disabled={offset + page >= size} onclick={() => { offset += page; load() }}>▶</button>
   <span class="dim">of {hex(size)}{busy ? ' · loading…' : ''}</span>
 </div>
-<p class="dim" style="margin:0 0 8px">Nothing in the game code has been matched to this file yet. The stride is where its bytes repeat, which is usually the record size of a table; the column guesses read each 4-byte column as floats when every row parses as one. Records that mix sizes will look misaligned.</p>
+<p class="dim" style="margin:0 0 8px">The stride is where its bytes repeat, which is usually the record size of a table; the column guesses read each 4-byte column as floats when every row parses as one. Records that mix sizes will look misaligned.</p>
 {#if bytes && cols.length}
   <div style="overflow:auto">
     <table class="data">

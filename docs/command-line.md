@@ -104,7 +104,8 @@ The `music` commands come from [MSSB-Custom-Music](https://github.com/LittleCoak
 - `annotate`: Re-run the unreferenced-file analysis (twins, animation sources) on the index.
 - `update-asset-list`: Refresh `index/assets_<ID>.txt` from mssb-dtk's asset lists.
 - `update-source-index`: Rebuild `index/source_<ID>.json` (where each data symbol is defined
-  and used) from a mssb-dtk checkout.
+  and used) and `index/code_<ID>.json` (the functions in each code module, and the camera moves
+  of each scene) from a mssb-dtk checkout.
 
 ## Disc and decomp tools
 

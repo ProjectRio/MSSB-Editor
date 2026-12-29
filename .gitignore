@@ -19,5 +19,8 @@ config.json
 !/index/source_GYQE01.json
 !/index/source_GYQJ01.json
 !/index/source_GYQP01.json
+!/index/code_GYQE01.json
+!/index/code_GYQJ01.json
+!/index/code_GYQP01.json
 /target/
 crates/mssb-editor/gen/

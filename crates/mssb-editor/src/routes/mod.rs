@@ -24,6 +24,7 @@ pub mod stadiums;
 pub mod undo;
 pub mod update;
 pub mod values;
+pub mod views;
 
 type Handler = fn(&Ctx, &Req, &Params) -> ApiResult;
 
@@ -90,6 +91,9 @@ const ROUTES: &[(&str, &str, Handler)] = &[
     ("GET", "/api/entry/{id}/struct.json", entries::get_struct),
     ("GET", "/api/entry/{id}/struct", entries::get_struct),
     ("GET", "/api/entry/{id}/uses", values::get_uses),
+    ("GET", "/api/entry/{id}/play", views::get_play),
+    ("GET", "/api/entry/{id}/camera", views::get_camera),
+    ("GET", "/api/entry/{id}/code", views::get_code),
     // the game's tables of values
     ("GET", "/api/tables", values::get_tables),
     ("GET", "/api/table", values::get_table),

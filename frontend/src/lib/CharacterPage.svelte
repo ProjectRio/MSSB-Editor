@@ -41,7 +41,7 @@
   let bank = $state('')                     // animation bank shown in the viewer
   let clip = $state('')                     // and the animation
   let playedBank = $state('')
-  let clips = $state<{ name: string; frames: number; bank: string }[]>([])
+  let clips = $state<{ name: string; frames: number; bank: string; n: number }[]>([])
   let filesRead = $state(0)                 // counts the changed files, so that the viewer reads them again
 
   let seq = 0
@@ -421,6 +421,12 @@
     catch (e: any) { exportMsg = e.message } finally { exporting = false }
   }
   // Copies (same role, size and slot) show as one row.
+  // A file is called what its own page calls it, without the character's name.
+  const fileName = (f: RosterFile) => {
+    const e = app.entries.get(f.entry)
+    return e ? upper(app.nameOf(e).replace(/^.*? - /, '')) : f.role
+  }
+  const fileKind = (f: RosterFile) => app.entries.get(f.entry)?.category || KIND_LABEL[f.kind] || f.kind
   type FileRow = { first: RosterFile; entries: number[] }
   const fileRows = $derived.by(() => {
     const all = new Map<string, FileRow>()
@@ -493,9 +499,9 @@
               <tbody>
                 {#each fileRows as r (`${r.first.role}|${r.first.size}|${r.first.slot}`)}
                   <tr>
-                    <td><a href={to('file', r.first.entry)}>{r.first.role}</a>{#if touched(r.entries)} <span class="dot" title="changed"></span>{/if}</td>
+                    <td><a href={to('file', r.first.entry)}>{fileName(r.first)}</a>{#if touched(r.entries)} <span class="dot" title="changed"></span>{/if}</td>
                     <td class="dim">{r.first.slot === null ? '' : colours.find(v => v.slot === r.first.slot)?.name ?? `slot ${r.first.slot}`}</td>
-                    <td class="dim">{KIND_LABEL[r.first.kind] ?? r.first.kind}{#if r.first.textures} · {r.first.textures} tex{/if}{#if r.first.audio} · {r.first.audio} clips{/if}{#if r.entries.length > 1} · {r.entries.length} copies{/if}</td>
+                    <td class="dim">{fileKind(r.first)}{#if r.first.textures} · {r.first.textures} tex{/if}{#if r.first.audio} · {r.first.audio} clips{/if}{#if r.entries.length > 1} · {r.entries.length} copies{/if}</td>
                     <td class="dim">{kb(r.first.size)}</td>
                     <td><a href={urls.data(r.first.entry)}>download</a></td>
                   </tr>

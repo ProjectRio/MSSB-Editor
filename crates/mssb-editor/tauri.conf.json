@@ -41,8 +41,11 @@
       "../../index/assets_GYQJ01.txt": "index/assets_GYQJ01.txt",
       "../../index/assets_GYQP01.txt": "index/assets_GYQP01.txt",
       "../../index/source_GYQE01.json": "index/source_GYQE01.json",
+      "../../index/code_GYQE01.json": "index/code_GYQE01.json",
       "../../index/source_GYQJ01.json": "index/source_GYQJ01.json",
+      "../../index/code_GYQJ01.json": "index/code_GYQJ01.json",
       "../../index/source_GYQP01.json": "index/source_GYQP01.json",
+      "../../index/code_GYQP01.json": "index/code_GYQP01.json",
       "../../index/sound_names.json": "index/sound_names.json",
       "../../index/symbol_names.json": "index/symbol_names.json"
     }

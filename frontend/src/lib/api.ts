@@ -23,7 +23,16 @@ export interface StructInfo { size: number; strides: { stride: number; score: nu
 export interface GroupInfo { id: number; type: number; kind: string; samples: number; sfx: number }
 export interface ModelInfo { section: number; offset: number; meshes: string[]; triangles: number; textures: number[] }
 export interface BankInfo { key: string; entry: number; section: number; label: string; sequences: number | null; model?: number | null }
+/** What a file is in plain words, and which view shows it. */
+export interface About { view: 'model' | 'textures' | 'audio' | 'songs' | 'movie' | 'text' | 'stats' | 'animation' | 'pose' | 'camera' | 'code' | 'unknown'; line: string }
+/** Who can show an animation or a pose track. `own`: its character, else a stand-in. */
+export interface Player { entry: number; section: number; name: string; own: boolean; unused: boolean; fit?: { missing: number; bones: number; angle: number }; banks?: Record<string, string>; parts: string; grips?: boolean }
+export interface PoseTrack { frames: number; keys: { frame: number; shape: number; weight?: number; hold?: boolean; grip?: boolean }[] }
+export interface Shown { players: Player[]; why?: string; bank?: string; moves?: 'face' | 'hands'; kind?: string; tracks?: { tracks: PoseTrack[]; lists: (number | null)[][]; absent: number }; kinds: string[] }
+export interface CameraKey { frame: number; pos: [number, number, number]; fov?: number; angles?: [number, number] }
+export interface CameraMove { frames: number; eye: CameraKey[]; target: CameraKey[] }
 export interface EntryDetail extends EntrySummary {
+  about: About;
   file_kind: string; hvqm4: Record<string, string | number> | null; sections: Section[]; textures: Texture[];
   audio: AudioStream[]; sfx: SfxInfo[]; songs: SongInfo[]; group: GroupInfo | null; text: { count: number } | null; roster: { rows: number; lineups: number } | null; models: ModelInfo[]; banks: BankInfo[]; parts: string[]; variants: { slot: number; name: string; entry: number }[]; file_name: string;
   dolphin_names: string[];
@@ -273,6 +282,9 @@ export const api = {
   musicInstall: (fd: FormData) => j<{ job: string }>('/api/music/install', { method: 'POST', body: fd }),
   modified: () => j<{ ids: number[]; edited: number[]; tables: string[]; clones: SlotInfo[] }>('/api/modified'),
   uses: (id: number) => j<{ commit: string | null; uses: FileUse[] }>(`/api/entry/${id}/uses`),
+  players: (id: number) => j<Shown>(`/api/entry/${id}/play`),
+  cameraMoves: (id: number) => j<{ commit: string; moves: CameraMove[]; scenes: { name: string; moves: number[] }[] }>(`/api/entry/${id}/camera`),
+  code: (id: number) => j<{ commit: string; files: { file: string; functions: string[] }[] }>(`/api/entry/${id}/code`),
   tables: () => j<{ version_ok: boolean; commit: string | null; tables: TableInfo[] }>('/api/tables'),
   table: (key: string) => j<TableData>('/api/table?key=' + encodeURIComponent(key)),
   saveTable: (key: string, changes: Record<number, number | string>) => j<TableData>('/api/table?key=' + encodeURIComponent(key), send({ changes })),
@@ -359,6 +371,8 @@ export const urls = {
   songMix: (id: number, ns: number[], loops = 1) => `/api/entry/${id}/song/mix.wav?songs=${ns.join(',')}&loops=${loops}`,
   movieFrame: (id: number, n: number) => `/api/entry/${id}/movie/frame/${n}.jpg`,
   movieAudio: (id: number) => `/api/entry/${id}/movie/audio.wav`,
+  /** `glb` with the shapes that a pose track moves. */
+  posed: (id: number, sec: number, anim?: string, parts?: string) => `/api/entry/${id}/model/${sec}.glb?anim=${encodeURIComponent(anim ?? '')}&parts=${parts ?? ''}&shapes=1`,
   glb: (id: number, sec: number, anim?: string, parts?: string, variant?: number, pose?: number) => `/api/entry/${id}/model/${sec}.glb?anim=${encodeURIComponent(anim ?? '')}&parts=${parts ?? ''}${variant !== undefined ? '&variant=' + variant : ''}${pose !== undefined ? '&pose=' + pose : ''}`,
   scene: (id: number) => `/api/entry/${id}/model/all.glb`,
   sceneDae: (id: number) => `/api/entry/${id}/model/all.dae`,
@@ -425,9 +439,23 @@ export function friendlyName(e: EntrySummary): string {
     if (p[1] === 'hand') return `${name.replace(/ [a-z]/g, m => m.toUpperCase())} hands` + (e.path.includes('debug') ? ' (debug viewer)' : '')
     return e.path.includes('/skin_test/') ? `${name} (skin test)` : name
   }
+  if (e.category === 'camera data') return 'Camera moves'
+  const park = /^stadium\/(props\/)?(?!previews)([a-z_]+?)(?:_(minigame|practice))?\.dat$/.exec(e.path)
+  if (park) {
+    const name = park[2].split('_').map(w => w === 'dk' ? 'DK' : w[0].toUpperCase() + w.slice(1)).join(' ').replace(/^(Bowser|Wario|Peach|Yoshi)s?(?= )/, park[2].startsWith('bowsers') ? "Bowser's" : '$1')
+    return name + (park[1] ? ' - props' : '') + (park[3] ? ` (${park[3] === 'minigame' ? 'minigames' : 'practice'})` : '')
+  }
+  const proto = /^unreferenced\/proto\/anim_([a-z_]*?)_?(\d*)$/.exec(e.path)
+  if (proto) return `Prototype ${proto[1].replace(/_/g, ' ')} animations`.replace('  ', ' ') + ` ${proto[2] || 1}`
+  const face = /^(\w+)\/.*handpose_event_set_(\d+)(_copy)?/.exec(e.path)
+  if (face) return `Face track ${+face[2]}` + (face[3] ? ' (unused copy)' : face[1] === 'aram' ? ' (ARAM)' : '')
   // some notes run on in brackets; the file's page shows them whole
-  const n = catalogNames[String(e.id)] || e.known
-  if (n) return n.length > 45 ? n.replace(/ \(.*$/, '') : n
+  let n = catalogNames[String(e.id)] || e.known
+  const moves = /\/anim_([a-z_]+?)(?:_\d+)?(?:\.dat)?$/.exec(e.path)
+  if (moves) n = n.replace(/animations \d+/, `${moves[1].replace(/_/g, ' ')} animations`)
+  n = n.replace('skeleton rig', 'cutscene select animations (ARAM)')
+  if (e.category === 'hand-pose track') n = n.replace('right glove', 'pitching hand-pose track')
+  if (n) return n.length > 45 && !e.path.includes('char/') ? n.replace(/ \(.*$/, '') : n
   if (e.label) return e.label.replace(/\.(gpc|tpl)$/, '')
   return `${KIND_LABEL[e.kind] ?? e.kind} #${e.id}`
 }
