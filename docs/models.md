@@ -103,8 +103,15 @@ A PNG of another size is resampled to fit. Palette formats get a median-cut pale
 in the record's TLUT format. CMPR uses a small DXT1 encoder with 1-bit alpha. Writes
 are capped at the room the table reserves for that record.
 
+A picture that shares its palette with others gets one of its own, so the file grows. Five files
+are an exception, because the game keeps them in memory below its code, and the code moves when
+they grow (`resident.rs`). There a picture keeps a shared palette that has no colours, and gets
+the nearest shades of it. The page says so when they are far from the picture's. One that shares
+a palette with colours still makes the file grow, and Play asks before it starts the game.
+
 The whole entry then goes through the usual replace path (recompress, repoint,
-backup), so *Restore* undoes it.
+backup), so *Restore* undoes it. Restoring a picture also drops the palettes that nothing uses
+any more.
 
 **Any size.** Ticking "keep the PNG's size" on the Textures tab (or `resize=1` on the
 replace route) gives the texture the image's own dimensions instead of resampling it.

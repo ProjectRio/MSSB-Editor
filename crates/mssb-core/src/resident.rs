@@ -81,6 +81,13 @@ pub fn moved(st: &Store) -> Result<Option<Moved>> {
     }))
 }
 
+/// Whether the entry is one of the files that move the game's modules when they grow.
+pub fn holds_place(st: &Store, id: u64) -> bool {
+    let path = st.paths.get(&id);
+    st.game.version.as_ref().is_some_and(|v| v.key == US_KEY)
+        && path.is_some_and(|p| FILES.contains(&p.as_str()))
+}
+
 /// Edited text for the entry `id`, as it is saved: the menu text is filled up to its
 /// original size when it got shorter, so that it moves nothing.
 pub fn keep_place(st: &Store, id: u64, new: Vec<u8>) -> Result<Vec<u8>> {

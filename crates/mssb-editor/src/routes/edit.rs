@@ -15,7 +15,7 @@ use mssb_core::park_size;
 use mssb_core::project::Replaced;
 use mssb_core::resident;
 use mssb_core::store::Store;
-use mssb_core::texedit::replace_texture;
+use mssb_core::texedit::{replace_in_palette, replace_texture, shares_grey_palette};
 use mssb_core::text;
 use mssb_core::together::{plan, Change};
 use mssb_core::values::Values;
@@ -435,8 +435,14 @@ pub fn post_replace_texture(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
         let e = st.get(&id.to_string())?;
         let original = st.data(e)?;
         let fi = st.info(e)?;
-        replace_texture(&original, &fi, n as i64, &image, resize)
-            .map_err(|e| ApiError::bad(format!("{e:#}")))?
+        // a palette of its own would make the file longer and move the game's code
+        let keep = resident::holds_place(st, id) && !resize && shares_grey_palette(&fi, n);
+        let made = if keep {
+            replace_in_palette(&original, &fi, n, &image)
+        } else {
+            replace_texture(&original, &fi, n as i64, &image, resize)
+        };
+        made.map_err(|e| ApiError::bad(format!("{e:#}")))?
     };
     let label = format!("Replace texture {n} in");
     let r = if st.added_has_pngs(id) {

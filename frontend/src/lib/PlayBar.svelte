@@ -1,9 +1,10 @@
 <script lang="ts">
   // Play (Dolphin/Rio on the game; a decomp folder is built first when anything changed), and
   // Make ISO (an extracted game).
-  import { api, native, pollJob, type Job } from './api'
+  import { api, native, pollJob, type Job, type Moved } from './api'
   import { app } from './state.svelte'
   import { mayGo, BUILD, MAKE_ISO, PLAY } from './unsaved.svelte'
+  import MovedDialog from './MovedDialog.svelte'
   import MovedNotice from './MovedNotice.svelte'
   import StopJob from './StopJob.svelte'
 
@@ -55,15 +56,26 @@
     } catch (e: any) { playMsg = e.message; playBad = true }
   }
 
+  // the question that waits for an answer before the game starts
+  let asked = $state<{ moved: Moved; answer: (play: boolean) => void } | null>(null)
+  async function mayPlay(): Promise<boolean> {
+    const moved = await api.moved()
+    if (!moved) return true
+    const go = await new Promise<boolean>(answer => (asked = { moved, answer }))
+    asked = null
+    return go
+  }
+
   async function play(made = false) {
     if (!made && !(await mayGo(PLAY))) return
     playMsg = ''; playBad = false; menu = false; starting = true
     try {
       if (!made && app.game?.project && await api.buildNeeded()) {
         if (!(await build())) return   // the log is open and says why
-        // the log goes away, unless the ISO can crash in Rio, which it says
-        open = !!(await api.moved().catch(() => null))
+        open = false
       }
+      // the ISO that was just made says it beside its Play button
+      if (!made && !(await mayPlay())) return
       const r = await api.play(made)
       playMsg = `Started ${r.emulator.split(/[\\/]/).pop()} on ${r.target.split(/[\\/]/).pop()}`
       if (r.without_edits) {
@@ -108,6 +120,8 @@
 {/if}
 
 <svelte:window onclick={e => { if (menu && !(e.target as Element).closest('.play')) menu = false }} onkeydown={e => { if (e.key === 'Escape') menu = false }} />
+
+{#if asked}<MovedDialog moved={asked.moved} onanswer={asked.answer} />{/if}
 
 {#if isoOpen && iso}
   <div class="buildlog">
