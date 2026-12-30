@@ -3,8 +3,13 @@
 //! The same content `c3::to_glb` writes, in the interchange format the older
 //! modelling pipelines read: geometry (positions, normals, UVs, vertex colours),
 //! one material per texture and, when an actor is passed, the skeleton as
-//! `<node type="JOINT">`, the body mesh as a `<skin>` controller, and each
+//! `<node type="JOINT">`, every mesh of the actor as a `<skin>` controller, and each
 //! animation sequence as an `<animation_clip>` over per-bone matrix channels.
+//!
+//! A head or a hand is a plain mesh that hangs from one bone. It goes out as a skin
+//! that follows only that bone, because Blender leaves a mesh inside a JOINT node
+//! off the armature. The points are written where the rest pose puts them, upright,
+//! so the meshes, the bind pose and the joints agree without a turn on any node.
 //!
 //! COLLADA indexes every semantic separately, so the C3 (position, normal, UV,
 //! colour) index tuples go in as they are, without the vertex de-duplication
@@ -18,17 +23,17 @@
 //! The joints go out rigid: see `scale_free` for why a bone's scale cannot ride
 //! on the `<node type="JOINT">` it belongs to.
 //!
-//! Floats are written as Python's `format(v, ".9g")`, so the text matches the
-//! Python output byte for byte.
+//! Floats are written as Python's `format(v, ".9g")`.
 
 use std::collections::{HashMap, HashSet};
 
 use crate::anim::{bone_order, is_static, unique_names, FRAME_RATE};
 use crate::anim_curve::Mode;
 use crate::c3::{invert, mul, skinned_mesh_index, Bone, Draw, Mat4, Mesh, Model};
-use crate::gltf::RigBank;
+use crate::gltf::{bone_names, RigBank};
 use crate::skin::SkinWeights;
 
+/// Actor space stands the character along -Y; this turns it upright, as the glTF writer does.
 const FLIP: Mat4 = [
     [1.0, 0.0, 0.0, 0.0],
     [0.0, -1.0, 0.0, 0.0],
@@ -161,12 +166,13 @@ fn compose(scale: [f64; 3], quat: [f64; 4], trans: [f64; 3]) -> Mat4 {
 /// bone is head/tail/roll and has nowhere to keep one, so an importer drops it
 /// and the mesh inflates and flies off the skeleton. The scale therefore goes
 /// where a bone does not have to hold it: accumulated down the chain into the
-/// child translations, and onto a plain `<node>` wrapped around whatever
-/// geometry hangs off the bone.
+/// child translations, and into the points of whatever geometry hangs off the
+/// bone (see `place`).
 ///
 /// Fills the scale, local and world maps of `Rig`, keyed by bone offset, with
-/// the matrices scale-free. `order` is the pre-order from `anim::bone_order`,
-/// so a parent is always resolved before its children.
+/// the matrices scale-free. The bones at the top carry the turn upright. `order`
+/// is the pre-order from `anim::bone_order`, so a parent is always resolved
+/// before its children.
 ///
 /// Exact while the scale is uniform, which is what the actors nearly always
 /// use; a non-uniform scale with a rotation under it does not survive being
@@ -178,6 +184,7 @@ fn scale_free<'a>(order: &[&'a Bone]) -> Rig<'a> {
         sacc: HashMap::new(),
         local: HashMap::new(),
         world: HashMap::new(),
+        roots: HashSet::new(),
     };
     for b in order {
         let ps = if b.inherit && b.parent != 0 {
@@ -194,16 +201,20 @@ fn scale_free<'a>(order: &[&'a Bone]) -> Rig<'a> {
             b.quat,
             [ps[0] * b.trans[0], ps[1] * b.trans[1], ps[2] * b.trans[2]],
         );
-        rig.local.insert(b.offset, local);
         let pw = if b.inherit && b.parent != 0 {
             rig.world.get(&b.parent).copied()
         } else {
             None
         };
-        let world = match pw {
-            Some(pw) => mul(&pw, &local),
-            None => local,
+        let (local, world) = match pw {
+            Some(pw) => (local, mul(&pw, &local)),
+            None => {
+                rig.roots.insert(b.offset);
+                let up = mul(&FLIP, &local);
+                (up, up)
+            }
         };
+        rig.local.insert(b.offset, local);
         rig.world.insert(b.offset, world);
     }
     rig
@@ -247,22 +258,20 @@ fn named(t: Option<usize>, texture_names: &HashMap<usize, String>) -> bool {
 }
 
 /// The skeleton of one export: bone order, joint ids and per-bone scale-free
-/// transforms, keyed by bone offset.
+/// transforms, keyed by bone offset. `roots` are the bones without a parent to follow.
+#[derive(Default)]
 struct Rig<'a> {
     order: Vec<&'a Bone>,
     joint_of: HashMap<u32, String>,
     sacc: HashMap<u32, [f64; 3]>,
     local: HashMap<u32, Mat4>,
     world: HashMap<u32, Mat4>,
+    roots: HashSet<u32>,
 }
 
 impl Rig<'_> {
     fn joint(&self, off: u32) -> String {
         self.joint_of.get(&off).cloned().unwrap_or_default()
-    }
-
-    fn scale(&self, off: u32) -> [f64; 3] {
-        self.sacc.get(&off).copied().unwrap_or(UNIT)
     }
 
     fn local(&self, off: u32) -> Mat4 {
@@ -274,11 +283,62 @@ impl Rig<'_> {
     }
 }
 
-/// Which bones have children and which meshes hang off them, for the tree
-/// walk in the scene.
-struct Tree<'a> {
-    children: HashMap<u32, Vec<&'a Bone>>,
-    hang: HashMap<u32, Vec<usize>>,
+/// The bones below each bone, for the tree walk in the scene.
+type Children<'a> = HashMap<u32, Vec<&'a Bone>>;
+
+/// What moves a mesh of an actor.
+enum Follows {
+    /// each point has its own weights
+    Skin,
+    /// the whole mesh hangs from the joint with this number
+    Joint(usize),
+    Nothing,
+}
+
+/// What moves mesh `mi`: the bone it names, the bone that names it, or nothing.
+fn follows(rig: &Rig, m: &Mesh, mi: usize, skinned: Option<usize>) -> Follows {
+    if Some(mi) == skinned {
+        return Follows::Skin;
+    }
+    let owner = match m.attach {
+        // the last of the bones that share a number, as the glTF writer has it
+        Some(a) => rig.order.iter().rposition(|b| b.id == a),
+        None => (rig.order.iter()).position(|b| b.geo.is_some_and(|g| usize::from(g) == mi)),
+    };
+    owner.map_or(Follows::Nothing, Follows::Joint)
+}
+
+/// The mesh with its points and normals taken through `to`.
+fn place(m: &Mesh, to: &Mat4) -> Mesh {
+    let turn = |r: &Mat4, p: &[f64; 3]| -> [f64; 3] {
+        std::array::from_fn(|i| r[i][0] * p[0] + r[i][1] * p[1] + r[i][2] * p[2])
+    };
+    let mut out = m.clone();
+    for p in &mut out.positions {
+        let q = turn(to, p);
+        *p = std::array::from_fn(|i| q[i] + to[i][3]);
+    }
+    // a normal goes through the inverse the other way around, so that an uneven scale keeps it
+    // square to its surface
+    let inv = invert(to);
+    let back: Mat4 = std::array::from_fn(|i| std::array::from_fn(|j| inv[j][i]));
+    for n in &mut out.normals {
+        let q = turn(&back, n);
+        let len = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2]).sqrt();
+        if len > 0.0 {
+            *n = q.map(|c| c / len);
+        }
+    }
+    let [a, b, c, _] = to;
+    let det = a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0])
+        + a[2] * (b[0] * c[1] - b[1] * c[0]);
+    if det < 0.0 {
+        // a mirrored mesh would show its inside
+        for t in out.draws.iter_mut().flat_map(|d| &mut d.tris) {
+            t.swap(1, 2);
+        }
+    }
+    out
 }
 
 /// The XML under construction: one entry per line, joined with newlines.
@@ -439,39 +499,49 @@ pub fn to_dae(
     }
     d.add("</library_materials>");
 
+    let order = bone_order(bones);
+    let mut rig = scale_free(&order);
+    rig.joint_of = (order.iter().enumerate())
+        .map(|(i, b)| (b.offset, format!("j{i}")))
+        .collect();
+    let skinned = if !bones.is_empty() && skin_weights.is_some_and(|s| !s.is_empty()) {
+        skinned_mesh_index(model, bones)
+    } else {
+        None
+    };
+    // the meshes as written, and for each the weights that tie it to the joints
+    let parts: Vec<(usize, Mesh, Option<SkinWeights>)> = drawn
+        .iter()
+        .map(|&(mi, m)| {
+            if bones.is_empty() {
+                return (mi, m.clone(), None);
+            }
+            match follows(&rig, m, mi, skinned) {
+                // the skin is already in actor space
+                Follows::Skin => (mi, place(m, &FLIP), skin_weights.cloned()),
+                Follows::Joint(j) => {
+                    let world = order[j].world.unwrap_or(IDENTITY);
+                    let all = (0..m.positions.len()).map(|i| (i, vec![(j as u16, 1.0)]));
+                    (mi, place(m, &mul(&FLIP, &world)), Some(all.collect()))
+                }
+                Follows::Nothing => (mi, place(m, &FLIP), None),
+            }
+        })
+        .collect();
+
     d.add("<library_geometries>");
-    for &(mi, m) in &drawn {
-        geometry(&mut d, mi, m);
+    for (mi, m, _) in &parts {
+        geometry(&mut d, *mi, m);
     }
     d.add("</library_geometries>");
-
-    let mut skinned = None;
-    let rig = if bones.is_empty() {
-        Rig {
-            order: Vec::new(),
-            joint_of: HashMap::new(),
-            sacc: HashMap::new(),
-            local: HashMap::new(),
-            world: HashMap::new(),
+    if parts.iter().any(|(_, _, sw)| sw.is_some()) {
+        d.add("<library_controllers>");
+        for (mi, m, sw) in &parts {
+            if let Some(sw) = sw {
+                controller(&mut d, m, *mi, &rig, sw);
+            }
         }
-    } else {
-        let order = bone_order(bones);
-        let joint_of: HashMap<u32, String> = order
-            .iter()
-            .enumerate()
-            .map(|(i, b)| (b.offset, format!("j{i}")))
-            .collect();
-        let mut rig = scale_free(&order);
-        rig.joint_of = joint_of;
-        if skin_weights.is_some_and(|s| !s.is_empty()) {
-            skinned = skinned_mesh_index(model, bones);
-        }
-        rig
-    };
-    if let (Some(si), Some(sw)) = (skinned, skin_weights) {
-        if let Some(m) = model.meshes.get(si) {
-            controller(&mut d, m, si, &rig, sw);
-        }
+        d.add("</library_controllers>");
     }
 
     let clips = if !bones.is_empty() && !banks.is_empty() {
@@ -479,7 +549,7 @@ pub fn to_dae(
     } else {
         Vec::new()
     };
-    scene(&mut d, model, &drawn, bones, &rig, skinned, texture_names);
+    scene(&mut d, &parts, &rig, texture_names);
     if !clips.is_empty() {
         d.add("<library_animation_clips>");
         for (cid, name, dur) in &clips {
@@ -575,11 +645,12 @@ fn geometry(d: &mut Doc, mi: usize, m: &Mesh) {
     d.add("</mesh></geometry>");
 }
 
-/// A <skin> over the body mesh's position array: skin weights are keyed by
+/// A <skin> over a mesh's position array: skin weights are keyed by
 /// position index, which is exactly what COLLADA's <vertex_weights> wants.
 fn controller(d: &mut Doc, m: &Mesh, mi: usize, rig: &Rig, sw: &SkinWeights) {
     d.add(format!(
-        "<library_controllers><controller id=\"ctrl{mi}\" name=\"skin\"><skin source=\"#geo{mi}\">"
+        "<controller id=\"ctrl{mi}\" name={}><skin source=\"#geo{mi}\">",
+        quoteattr(&m.name)
     ));
     d.add(format!(
         "<bind_shape_matrix>{}</bind_shape_matrix>",
@@ -653,7 +724,7 @@ fn controller(d: &mut Doc, m: &Mesh, mi: usize, rig: &Rig, sw: &SkinWeights) {
         ints_text(&vcount),
         ints_text(&v)
     ));
-    d.add("</skin></controller></library_controllers>");
+    d.add("</skin></controller>");
 }
 
 /// The <bind_material> of a mesh: one instance per texture slot it draws.
@@ -687,152 +758,69 @@ fn bind_material(m: &Mesh, texture_names: &HashMap<usize, String>) -> String {
     out
 }
 
-/// A plain NODE around one mesh. `scale` is the accumulated scale of the
-/// bone it hangs off, which the joint itself cannot carry (see `scale_free`);
-/// an ordinary node can, so it goes here.
-fn geo_node(
-    m: &Mesh,
-    mi: usize,
-    texture_names: &HashMap<usize, String>,
-    scale: Option<[f64; 3]>,
-) -> String {
-    let mtx_el = match scale {
-        Some(s) if s.iter().any(|v| (v - 1.0).abs() > 1e-6) => format!(
-            "<matrix sid=\"transform\">{}</matrix>",
-            mtx(&compose(s, [0.0, 0.0, 0.0, 1.0], [0.0, 0.0, 0.0]))
-        ),
-        _ => String::new(),
-    };
-    format!(
-        "<node id=\"node{mi}\" name={} type=\"NODE\">{mtx_el}<instance_geometry url=\"#geo{mi}\">{}</instance_geometry></node>",
-        quoteattr(&m.name),
-        bind_material(m, texture_names)
-    )
-}
-
-/// The <visual_scene>: the meshes, nested under their bones when there is a
-/// skeleton. Without one, each mesh is a loose node.
+/// The <visual_scene>: the skeleton, then a node at identity for each mesh. A mesh
+/// with a controller names the skeleton that moves it.
 fn scene(
     d: &mut Doc,
-    model: &Model,
-    drawn: &[(usize, &Mesh)],
-    bones: &[Bone],
+    parts: &[(usize, Mesh, Option<SkinWeights>)],
     rig: &Rig,
-    skinned: Option<usize>,
     texture_names: &HashMap<usize, String>,
 ) {
     d.add("<library_visual_scenes><visual_scene id=\"scene\" name=\"scene\">");
-    if bones.is_empty() {
-        for &(mi, m) in drawn {
-            d.add(geo_node(m, mi, texture_names, None));
-        }
-        d.add("</visual_scene></library_visual_scenes>");
-        return;
-    }
-    // actor space stands the character along -Y; the root turns it upright, as the glTF writer does
-    d.add("<node id=\"actor\" name=\"actor\" type=\"NODE\">");
-    d.add(format!("<matrix sid=\"transform\">{}</matrix>", mtx(&FLIP)));
-    let by_id: HashMap<u16, &Bone> = bones.iter().map(|b| (b.id, b)).collect();
-    let mut tree = Tree {
-        children: rig
-            .order
-            .iter()
-            .map(|b| (b.offset, Vec::<&Bone>::new()))
-            .collect(),
-        hang: HashMap::new(),
-    };
+    let mut children: Children = HashMap::new();
     let mut roots: Vec<&Bone> = Vec::new();
     for &b in &rig.order {
-        match tree.children.get_mut(&b.parent) {
-            Some(list) if b.inherit => list.push(b),
-            _ => roots.push(b),
+        if rig.roots.contains(&b.offset) {
+            roots.push(b);
+        } else {
+            children.entry(b.parent).or_default().push(b);
         }
     }
-    let mut loose: Vec<usize> = Vec::new();
-    for &(mi, _) in drawn {
-        if Some(mi) == skinned {
-            continue;
-        }
-        let Some(m) = model.meshes.get(mi) else {
-            continue;
-        };
-        let owner: Option<&Bone> = match m.attach {
-            Some(a) => by_id.get(&a).copied(),
-            None => rig
-                .order
-                .iter()
-                .copied()
-                .find(|b| b.geo.is_some_and(|g| usize::from(g) == mi)),
-        };
-        match owner {
-            Some(o) if tree.children.contains_key(&o.offset) => {
-                tree.hang.entry(o.offset).or_default().push(mi);
-            }
-            _ => loose.push(mi),
-        }
-    }
-
-    let mut emitted: HashSet<u32> = HashSet::new();
-    for &b in &roots {
-        emit_bone(d, b, rig, &tree, model, texture_names, &mut emitted);
-    }
-    for mi in loose {
-        if let Some(m) = model.meshes.get(mi) {
-            d.add(geo_node(m, mi, texture_names, None));
-        }
-    }
-    d.add("</node>");
-    if let Some((si, m)) = skinned.and_then(|si| model.meshes.get(si).map(|m| (si, m))) {
-        // the skin is already in actor space and the joints carry the flip, so
-        // the controller's own node stays at identity
-        let skeleton: String = roots
-            .iter()
-            .map(|b| format!("<skeleton>#{}</skeleton>", rig.joint(b.offset)))
+    if !roots.is_empty() {
+        let names: HashMap<u32, String> = (rig.order.iter().map(|b| b.offset))
+            .zip(bone_names(&rig.order))
             .collect();
+        d.add("<node id=\"actor\" name=\"actor\" type=\"NODE\">");
+        for b in &roots {
+            emit_bone(d, b, rig, &children, &names);
+        }
+        d.add("</node>");
+    }
+    let skeleton: String = roots
+        .iter()
+        .map(|b| format!("<skeleton>#{}</skeleton>", rig.joint(b.offset)))
+        .collect();
+    for (mi, m, sw) in parts {
+        let material = bind_material(m, texture_names);
+        let instance = if sw.is_some() {
+            format!(
+                "<instance_controller url=\"#ctrl{mi}\">{skeleton}{material}</instance_controller>"
+            )
+        } else {
+            format!("<instance_geometry url=\"#geo{mi}\">{material}</instance_geometry>")
+        };
         d.add(format!(
-            "<node id=\"node{si}\" name={} type=\"NODE\"><instance_controller url=\"#ctrl{si}\">{skeleton}{}</instance_controller></node>",
-            quoteattr(&m.name),
-            bind_material(m, texture_names)
+            "<node id=\"node{mi}\" name={} type=\"NODE\">{instance}</node>",
+            quoteattr(&m.name)
         ));
     }
     d.add("</visual_scene></library_visual_scenes>");
 }
 
-/// One JOINT node, its child joints, then the geometry hung from it.
-fn emit_bone(
-    d: &mut Doc,
-    b: &Bone,
-    rig: &Rig,
-    tree: &Tree,
-    model: &Model,
-    texture_names: &HashMap<usize, String>,
-    emitted: &mut HashSet<u32>,
-) {
-    // a bone reached twice can only come from a file whose bones loop back on
-    // themselves; Python recursed until it failed, here each bone is written once
-    if !emitted.insert(b.offset) {
-        return;
-    }
+/// One JOINT node and its child joints. `bone_order` lists a parent before its
+/// children and each bone once, so the walk ends.
+fn emit_bone(d: &mut Doc, b: &Bone, rig: &Rig, children: &Children, names: &HashMap<u32, String>) {
     let jid = rig.joint(b.offset);
     d.add(format!(
-        "<node id=\"{jid}\" sid=\"{jid}\" name=\"bone{}\" type=\"JOINT\">",
-        b.id
+        "<node id=\"{jid}\" sid=\"{jid}\" name=\"{}\" type=\"JOINT\">",
+        names.get(&b.offset).map_or("", String::as_str)
     ));
     d.add(format!(
         "<matrix sid=\"transform\">{}</matrix>",
         mtx(&rig.local(b.offset))
     ));
-    if let Some(kids) = tree.children.get(&b.offset) {
-        for &c in kids {
-            emit_bone(d, c, rig, tree, model, texture_names, emitted);
-        }
-    }
-    if let Some(list) = tree.hang.get(&b.offset) {
-        for &mi in list {
-            if let Some(m) = model.meshes.get(mi) {
-                d.add(geo_node(m, mi, texture_names, Some(rig.scale(b.offset))));
-            }
-        }
+    for c in children.get(&b.offset).into_iter().flatten() {
+        emit_bone(d, c, rig, children, names);
     }
     d.add("</node>");
 }
@@ -864,12 +852,18 @@ fn animations(d: &mut Doc, rig: &Rig, banks: &[RigBank]) -> Vec<(String, String,
                 let times: Vec<[f64; 1]> = keys.iter().map(|k| [k.time / FRAME_RATE]).collect();
                 body.float_source(&format!("{sid}-in"), &times, ["TIME"]);
                 let ps = pscale.get(&b.offset).copied().unwrap_or(UNIT);
+                let root = rig.roots.contains(&b.offset);
                 let outs: Vec<Mat4> = keys
                     .iter()
                     .map(|k| {
                         let q = k.quat.unwrap_or(b.quat);
                         let t = k.trans.unwrap_or(b.trans);
-                        compose(UNIT, q, [ps[0] * t[0], ps[1] * t[1], ps[2] * t[2]])
+                        let m = compose(UNIT, q, [ps[0] * t[0], ps[1] * t[1], ps[2] * t[2]]);
+                        if root {
+                            mul(&FLIP, &m)
+                        } else {
+                            m
+                        }
                     })
                     .collect();
                 body.matrix_source(&format!("{sid}-out"), &outs);
@@ -1135,13 +1129,6 @@ mod tests {
             .collect()
     }
 
-    /// The matrix of the `<node id="node…">` that holds `instance_geometry url`.
-    fn geo_node_matrix(xml: &str, url: &str) -> Vec<f64> {
-        let pos = xml.find(url).expect("geometry in document");
-        let open = xml[..pos].rfind("<node id=\"node").expect("geometry node");
-        node_matrix(&xml[open..], "<node id=\"node")
-    }
-
     fn joint_ids(xml: &str) -> Vec<String> {
         let mut out = Vec::new();
         let mut rest = xml;
@@ -1264,16 +1251,17 @@ mod tests {
             &rig_banks("bank13", &bank),
         );
         assert_eq!(joint_ids(&x), ["j0", "j1"]);
-        // the bone tree is nested, and the mesh the actor points at hangs from its bone
+        // the bone tree is nested
         assert_eq!(
             enclosing_nodes(&x, " id=\"j1\"").last().map(String::as_str),
             Some("j0")
         );
-        let geo_chain = enclosing_nodes(&x, "url=\"#geo1\"");
-        assert_eq!(geo_chain[geo_chain.len() - 2], "j1");
-        // the skinned mesh instances the controller instead, at identity, naming the root joint
-        assert!(x.contains("<instance_controller url=\"#ctrl0\">"));
-        assert_eq!(x.matches("<skeleton>#j0</skeleton>").count(), 1);
+        // both meshes are skins on the same skeleton, outside it, with no matrix of their own
+        for (node, ctrl) in [("node0", "#ctrl0"), ("node1", "#ctrl1")] {
+            let url = format!("<instance_controller url=\"{ctrl}\"><skeleton>#j0</skeleton>");
+            assert_eq!(enclosing_nodes(&x, &url), [node]);
+        }
+        assert!(!x.contains("<instance_geometry"));
         assert!(x.contains("<vertex_weights count=\"3\">"));
         assert!(x.contains("<vcount>1 1 2</vcount>"));
         assert_eq!(
@@ -1396,7 +1384,7 @@ mod tests {
     fn scaled_head_mesh() -> Mesh {
         Mesh::new(
             "head",
-            vec![[0.0; 3]; 3],
+            vec![[4.0, 0.0, 0.0], [0.0, 4.0, 0.0], [0.0, 0.0, 8.0]],
             vec![],
             vec![],
             vec![single_tri(0, 1, 2)],
@@ -1406,8 +1394,8 @@ mod tests {
     #[test]
     fn joints_carry_no_scale() {
         // A Blender armature bone cannot hold a scale, so one that rides on a
-        // JOINT is dropped by an importer. The scale goes on the geometry's own
-        // node instead, and is accumulated into the child translations.
+        // JOINT is dropped by an importer. The scale goes into the geometry's own
+        // points instead, and is accumulated into the child translations.
         let model = Model {
             meshes: vec![tri_mesh(), scaled_head_mesh()],
         };
@@ -1418,11 +1406,13 @@ mod tests {
             let m = node_matrix(&x, &format!(" id=\"{jid}\" "));
             assert_eq!(scale_of(&m), [1.0, 1.0, 1.0], "{jid} still carries a scale");
         }
-        // the mesh hangs off the scaled bone, so its own node takes the scale over
+        // the mesh hangs off the scaled bone, 4 along Y: scaled, moved and turned upright
         assert_eq!(
-            scale_of(&geo_node_matrix(&x, "url=\"#geo1\"")),
-            [0.25, 0.25, 0.25]
+            floats_of(&x, "geo1-pos"),
+            vec![1.0, -4.0, 0.0, 0.0, -5.0, 0.0, 0.0, -4.0, -2.0]
         );
+        // and it follows that bone alone
+        assert!(x.contains("<vcount>1 1 1</vcount><v>1 0 1 0 1 0</v>"));
         // j2's translation is measured in its parent's accumulated scale: 8 * 0.25 = 2
         assert_eq!(
             col(&node_matrix(&x, " id=\"j2\" "), 3),
@@ -1495,8 +1485,51 @@ mod tests {
         for k in 0..3 {
             assert_eq!(scale_of(&ib[k * 16..(k + 1) * 16]), [1.0, 1.0, 1.0]);
         }
-        // j1 sits at y 4 with no scale, so its inverse bind translates by -4
+        // j1 sits at y 4 with no scale, so its inverse bind translates by -4, and turns the
+        // upright points back to how the bone holds them
+        assert_eq!(
+            ib[16..32],
+            [1.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, -4.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
+        );
         assert_eq!(col(&ib[16..32], 3), vec![0.0, -4.0, 0.0, 1.0]);
+    }
+
+    #[test]
+    fn a_moving_root_stays_upright() {
+        let s = seq(
+            "s",
+            vec![track(
+                0,
+                vec![
+                    akey(0.0, None, Some([0.0, 0.0, 0.0])),
+                    akey(30.0, None, Some([1.0, 2.0, 3.0])),
+                ],
+                30.0,
+            )],
+        );
+        let bank = Bank {
+            sequences: vec![s],
+            skipped: 0,
+        };
+        let model = Model {
+            meshes: vec![tri_mesh()],
+        };
+        let banks = rig_banks("", &bank);
+        let x = to_dae(&model, &HashMap::new(), &scaled_rig(), None, &banks);
+        let m = floats_of(&x, "clip0-j0-out");
+        assert_eq!(m[..16], node_matrix(&x, " id=\"j0\" "));
+        assert_eq!(col(&m[16..], 3), vec![1.0, -2.0, -3.0, 1.0]);
+    }
+
+    #[test]
+    fn a_mirrored_mesh_keeps_its_outside() {
+        let mut mirror = IDENTITY;
+        mirror[0][0] = -2.0;
+        let m = place(&tri_mesh(), &mirror);
+        assert_eq!(m.positions[1], [-2.0, 0.0, 0.0]);
+        assert_eq!(m.normals[0], [0.0, 0.0, 1.0]);
+        let [a, b, c] = m.draws[0].tris[0];
+        assert_eq!((a.0, b.0, c.0), (Some(0), Some(2), Some(1)));
     }
 
     #[test]

@@ -182,6 +182,10 @@ textures. COLLADA writes each sequence as an `<animation_clip>` over per-bone ma
 channels, and names its textures `<model>_tex<n>.png`. `mssbtool editor model --format
 dae` writes these beside the file.
 
+In the `.dae`, the head and the hands are skins that follow one bone, because Blender leaves
+a plain mesh off the skeleton. Use the `.glb` where you can. Blender 5.0 and later can't open `.dae`
+files, and the editor takes only `.glb` files back.
+
 Animations run at 30 frames a second. **Set the Blender scene to 30 frames a second
 before you import a .glb.** At Blender's own 24, its export moves the poses and changes
 some lengths.
