@@ -76,6 +76,8 @@ pub struct Draw {
     pub picture: Option<Picture>,
     /// what the game lays over the texture (or over the masked picture)
     pub overlay: Option<Overlay>,
+    /// Normal lookup after the regular stages, with its GX mix weight.
+    pub environment: Option<(usize, u8)>,
     /// A short code of the textures and settings it has on the console, the same in every model
     /// (`look_code`). 0 for a draw that has none.
     pub look: u32,
@@ -164,6 +166,7 @@ impl Draw {
             wrap: 0x11,
             picture: None,
             overlay: None,
+            environment: None,
             look: 0,
         }
     }
@@ -728,7 +731,23 @@ pub fn parse_geopalette(data: &[u8], base: usize) -> Result<Option<Model>> {
                     look.extend(&settings[16..]);
                     look.extend(registers(data, dol + plist, blen)?);
                     let look = look_code(&look);
+                    // DOAddEnvMapStage consumes the next map. Only handle
+                    // explicit strengths, regular normals and alpha mixing.
+                    let strength = (settings[16] >> 16) as u8;
+                    let environment = match (tev, settings[16] & 0x80, strength) {
+                        (1 | 0x71, 0x80, 1..) if !normals.is_empty() => {
+                            let map = if tev == 1 { 1 } else { 2 };
+                            match bound[map] {
+                                Some((texture, _, TexBlend::Mix)) if map < ntex => {
+                                    Some((texture, strength))
+                                }
+                                _ => None,
+                            }
+                        }
+                        _ => None,
+                    };
                     draws.push(Draw {
+                        environment,
                         texture: bound[0].map(|b| b.0),
                         tris,
                         tev,
@@ -1639,6 +1658,32 @@ pub(crate) mod tests {
             }
         }
         d
+    }
+
+    #[test]
+    fn environment_follows_the_last_texture_stage() {
+        let mut data = palette(&[
+            (2, 0x2808, false),
+            (1, 9, false),
+            (1, (1 << 13) | 19, false),
+            (1, (2 << 13) | 35, false),
+            (3, 1, true),
+            (3, 0x71, true),
+            (3, 1, true),
+        ]);
+        // Reuse the position table as normals, allow three map bindings.
+        data[0x2f] = 0x20;
+        data[0x34] = 3;
+        for (i, k) in [(4, 76), (5, 35)] {
+            let offset = 0x100 + i * 16;
+            data[offset + 1] = k;
+            data[offset + 3] = 0x80;
+        }
+        let model = parse_geopalette(&data, 0).unwrap().unwrap();
+        let draws = &model.meshes[0].draws;
+        assert_eq!(draws[0].environment, Some((19, 76)));
+        assert_eq!(draws[1].environment, Some((35, 35)));
+        assert_eq!(draws[2].environment, None);
     }
 
     #[test]

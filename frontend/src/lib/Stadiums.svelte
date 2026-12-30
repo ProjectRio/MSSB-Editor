@@ -2,6 +2,7 @@
   // The stadiums: a gallery, and one park's page with its scene, textures, how the park
   // plays (the game's stadium tables) and files.
   import AssetName from './AssetName.svelte'
+  import { showLamp } from './stadiumScene'
   import { api, urls, kb, type EntryDetail, type Park, type StadiumDetail, type PropModel } from './api'
   import { app } from './state.svelte'
   import { to, router, setTab } from './router.svelte'
@@ -23,6 +24,7 @@
   let entry = $state<number | null>(null)     // the file shown in the viewer (a variant or a prop)
   let msg = $state('')
   let showProps = $state(true)   // draw the park's prop pack in the scene (waves, Chain Chomps, barrels...)
+  let wallFrame = $state(60)
   let animateProps = $state(true)
   let propBank = $state('')
 
@@ -81,7 +83,9 @@
   const ONE_SHOT = /clash|parts00_01|eat|nomikomi|throw|modori|open/
   const forSky = (m: PropModel) => !m.when || m.when === (shownFile?.sky?.night ? 'night' : 'day')
   const sceneProps = $derived<SceneProp[]>(!d || !shownFile || !showProps ? [] : d.props.flatMap(p =>
-    p.models.filter(m => (m.fixed || m.instances.length) && forSky(m)).map(m => ({
+    p.models.filter(m => (m.fixed || m.instances.length) && forSky(m) && showLamp(openId, m.section, wallFrame)).map(m => ({
+      file: p.entry, section: m.section,
+      frame: openId === TOY && ((m.section >= 34 && m.section <= 52) || m.section === 59) ? wallFrame : undefined,
       url: urls.glb(p.entry, m.section, m.banks.filter(b => !ONE_SHOT.test(b.name)).map(b => b.key).join(',') || undefined),
       instances: m.fixed ? null : m.instances }))))
   const unplaced = $derived(!d ? 0 : d.props.reduce((n, p) => n + p.models.filter(m => !m.fixed && !m.instances.length).length, 0))
@@ -191,18 +195,25 @@
               <span class="lbl">Props</span>
               {#if !editable}<label title={`draw the park's props in the stadium scene: scenery where the pack places it, and the copies the game's placement tables stand around the park` + (unplaced ? `. ${unplaced} object(s) the game only moves from code have no resting place and are left out; pick the pack to see them` : '')}><input type="checkbox" bind:checked={showProps}> in scene</label>
               <label title="loop each prop's animation in the scene (palm trees, boats, bench plants, signs)"><input type="checkbox" bind:checked={animateProps} disabled={!showProps}> animated</label>{/if}
+              {#if d.id === TOY && shownFile && (editable || showProps)}
+                <select bind:value={wallFrame} aria-label="Toy Field wall">
+                  <option value={0}>Resting wall</option>
+                  <option value={47}>Mid-flip</option>
+                  <option value={60}>Letters revealed</option>
+                </select>
+              {/if}
               {#each d.props as p}<button class="chip" class:on={entry === p.entry} onclick={() => (entry = p.entry)} title={`${p.triangles.toLocaleString()} triangles · ${p.textures} textures`}>{p.name}</button>{/each}
             </div>
           {/if}
         </div>
         {#if entry !== null && shownFile && park && editable}
           {#key d.id}
-            <ParkEditor stadium={d} {entry} night={!!shownFile.sky?.night} {park} onpark={p => (park = p)} bind:copyOf />
+            <ParkEditor stadium={d} {entry} night={!!shownFile.sky?.night} {wallFrame} {park} onpark={p => (park = p)} bind:copyOf />
           {/key}
         {:else if entry !== null && shown}
           {#key entry}
             {#if shownFile}
-              <ModelViewer {entry} models={shown.models ?? []} whole={true} height="62vh" overlay={urls.collision(entry)} props={sceneProps} {animateProps} />
+              <ModelViewer {entry} models={shown.models ?? []} whole={true} height="62vh" overlay={urls.collision(entry)} park={{ id: d.id, night: !!shownFile.sky?.night }} props={sceneProps} {animateProps} />
             {:else if shownProp}
               <!-- a prop pack holds many objects around one origin: one at a time, each with only its own animations -->
               <ModelViewer {entry} models={shownProp.models} banks={shownProp.banks} bind:bank={propBank} height="62vh" />

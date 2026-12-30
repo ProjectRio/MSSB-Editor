@@ -178,6 +178,7 @@ type MaterialKey = (
     u32,
     Option<(usize, usize)>,
     Option<OverlayKey>,
+    Option<(usize, u8)>,
     (u32, usize),
 );
 
@@ -315,9 +316,20 @@ impl<'a> Writer<'a> {
         wrap: u32,
         masked: Option<(usize, usize)>,
         over: Option<OverlayKey>,
+        environment: Option<(usize, u8)>,
         look: (u32, usize),
     ) -> usize {
-        let key = (tex, decal, see_through, glow, wrap, masked, over, look);
+        let key = (
+            tex,
+            decal,
+            see_through,
+            glow,
+            wrap,
+            masked,
+            over,
+            environment,
+            look,
+        );
         if let Some(&i) = self.mat_for.get(&key) {
             return i;
         }
@@ -399,6 +411,12 @@ impl<'a> Writer<'a> {
                 o["mask"] = layer(m);
             }
             extras.insert("overlay".into(), o);
+        }
+        if let Some((t, strength)) = environment.filter(|(t, _)| self.textures.contains_key(t)) {
+            extras.insert(
+                "environment".into(),
+                json!({"texture": self.gltf_texture(t, 0), "strength": strength}),
+            );
         }
         if !extras.is_empty() {
             mat["extras"] = Value::Object(extras);
@@ -997,6 +1015,7 @@ fn mesh_primitives(
             d.wrap,
             layer.map(|l| l.1),
             over.map(|o| o.1),
+            d.environment.filter(|_| has_n),
             (d.look, passes[di]),
         );
         let mut prim = json!({

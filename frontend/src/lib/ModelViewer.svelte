@@ -1,19 +1,21 @@
 <script lang="ts" module>
+  import type { PropSpot } from './api'
   /** A prop drawn with the scene: one glb, stood wherever `instances` says (null: where the pack's own actor puts it). */
-  export interface SceneProp { url: string; instances: { pos: number[]; rot: number; scale: number[] }[] | null }
+  export interface SceneProp { url: string; file: number; section: number; frame?: number; instances: PropSpot[] | null }
 </script>
 
 <script lang="ts">
   import { onMount, untrack } from 'svelte'
   import * as THREE from 'three'
   import type { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
+  import { panelMap, stadiumLook, startFrame, type ParkView } from './stadiumScene'
   import { modelLoader } from './layers'
   import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js'
   import { urls, type BankInfo, type ModelInfo, type PoseTrack } from './api'
   import { pose as showPose, type PoseOf } from './pose'
   import { collisionMesh, disposeScene, dress, isSky, ViewCamera, VIEW_HELP, type CollisionJson, type TagLegend } from './scene3d'
 
-  let { entry, models, banks = [], parts = [], variants = [], ownName = 'own colours', bank = $bindable(''), height = '65vh', pose = undefined, whole = false, overlay = undefined, props = [], animateProps = true, variant = $bindable(), section = $bindable(models[0]?.section ?? 0), clip = $bindable(''), playedBank = $bindable(''), clipList = $bindable([]), fill = false, holding = undefined, track = undefined, single = false }: { entry: number; models: (Pick<ModelInfo, 'section' | 'meshes' | 'triangles'> & { title?: string })[]; banks?: BankInfo[]; parts?: string[]; variants?: { slot: number; name: string; entry?: number; model?: number }[]; ownName?: string; bank?: string; height?: string; pose?: number; whole?: boolean; overlay?: string; props?: SceneProp[]; animateProps?: boolean; variant?: number; section?: number; clip?: string; playedBank?: string; clipList?: { name: string; frames: number; bank: string; n: number }[]; fill?: boolean; holding?: string; track?: { track: PoseTrack | null; of: PoseOf; grips: boolean }; single?: boolean } = $props()
+  let { entry, models, banks = [], parts = [], variants = [], ownName = 'own colours', bank = $bindable(''), height = '65vh', pose = undefined, whole = false, overlay = undefined, props = [], park, animateProps = true, variant = $bindable(), section = $bindable(models[0]?.section ?? 0), clip = $bindable(''), playedBank = $bindable(''), clipList = $bindable([]), fill = false, holding = undefined, track = undefined, single = false }: { entry: number; models: (Pick<ModelInfo, 'section' | 'meshes' | 'triangles'> & { title?: string })[]; banks?: BankInfo[]; parts?: string[]; variants?: { slot: number; name: string; entry?: number; model?: number }[]; ownName?: string; bank?: string; height?: string; pose?: number; whole?: boolean; overlay?: string; props?: SceneProp[]; park?: ParkView; animateProps?: boolean; variant?: number; section?: number; clip?: string; playedBank?: string; clipList?: { name: string; frames: number; bank: string; n: number }[]; fill?: boolean; holding?: string; track?: { track: PoseTrack | null; of: PoseOf; grips: boolean }; single?: boolean } = $props()
   // single: the page picks the one bank
   // holding: what the hands start with (L_hand,R_bat); track: a pose track that plays along, see pose.ts
   // fill: as large as what it is in, on a page that picks the model, the colour and the animation itself
@@ -160,6 +162,7 @@
       if (root) scene.remove(root)
       root = g.scene; scene.add(root)
       const tris = dress(root, 0, { lit, wire })
+      if (park) stadiumLook(root, park)
       mixer = g.animations.length ? new THREE.AnimationMixer(root) : null
       action = null
       // which bank each clip came from (the server tags each animation with its bank key)
@@ -191,18 +194,34 @@
     for (const [k, g] of propRoots) if (!keys.has(k)) { scene.remove(g); propRoots.delete(k) }
     for (const p of want) {
       const k = keyOf(p)
-      if (propRoots.has(k)) continue
-      const holder = new THREE.Group(); holder.userData.mixers = []; propRoots.set(k, holder); scene.add(holder)
+      const existing = propRoots.get(k)
+      if (existing) {
+        if (p.frame !== undefined) for (const mx of existing.userData.posed) mx.setTime(p.frame / FPS)
+        continue
+      }
+      const holder = new THREE.Group(); holder.userData.mixers = []; holder.userData.posed = []; propRoots.set(k, holder); scene.add(holder)
       modelLoader().load(p.url, g => {
-        if (propRoots.get(k) !== holder) return
+        if (!alive || propRoots.get(k) !== holder) return
+        const maps = new Map<number, THREE.Texture>()
         const c = g.animations.find(a => IDLE.test(a.name)) ?? g.animations[0]
         for (const at of p.instances ?? [null]) {
           const copy = SkeletonUtils.clone(g.scene)
           dress(copy, 1e5, { lit, wire })   // after the stadium it stands in
+          if (park) stadiumLook(copy, park, p.section, at?.panel, panelMap(maps, p.file, at?.panel?.texture))
           const spot = new THREE.Group(); spot.add(copy)
           if (at) { spot.position.fromArray(at.pos); spot.rotation.y = at.rot * Math.PI / 180; spot.scale.fromArray(at.scale) }
           holder.add(spot)
-          if (c) { const mx = new THREE.AnimationMixer(copy); mx.clipAction(c).play(); holder.userData.mixers.push(mx) }
+          if (c) {
+            const mx = new THREE.AnimationMixer(copy)
+            mx.clipAction(c).play()
+            // The seven letters and their backs must stay together even when loaded separately.
+            const frame = props.find(next => next.url === p.url)?.frame
+            if (frame !== undefined) { mx.setTime(frame / FPS); holder.userData.posed.push(mx) }
+            else {
+              mx.setTime(startFrame(park?.id, p.section) / FPS)
+              holder.userData.mixers.push(mx)
+            }
+          }
         }
       }, undefined, () => {})
     }

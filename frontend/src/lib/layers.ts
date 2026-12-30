@@ -6,6 +6,7 @@ interface Masked { mask: number; picture: number }
 
 /** A texture that lies over a material's own one (`extras.overlay`). */
 interface Layer { texture: number; texCoord: number; alphaFromBrightness: boolean; map?: THREE.Texture }
+interface Environment { texture: number; strength: number; map?: THREE.Texture }
 interface Overlay { blend: 'mix' | 'add' | 'subtract'; picture: Layer; mask?: Layer }
 
 /**
@@ -15,8 +16,12 @@ interface Overlay { blend: 'mix' | 'add' | 'subtract'; picture: Layer; mask?: La
  */
 async function restoreLayers(gltf: GLTF) {
   const found = new Set<THREE.MeshStandardMaterial>(), over = new Set<Layer>()
+  const environments = new Set<Environment>()
   gltf.scene.traverse(o => {
-    if (!(o instanceof THREE.Mesh) || !o.geometry.hasAttribute('uv1')) return
+    if (!(o instanceof THREE.Mesh)) return
+    const env = o.material.userData?.environment as Environment | undefined
+    if (env && o.geometry.hasAttribute('normal')) environments.add(env)
+    if (!o.geometry.hasAttribute('uv1')) return
     if (o.material.userData?.maskedLayer) found.add(o.material)
     const { picture, mask } = (o.material.userData?.overlay ?? {}) as Partial<Overlay>
     for (const [l, name] of [[picture, 'overUv'], [mask, 'overMaskUv']] as const) {
@@ -38,6 +43,7 @@ async function restoreLayers(gltf: GLTF) {
     m.transparent = true
   }))
   // left as they are stored: the console blends the stored values, see layOver
+  await Promise.all([...environments].map(async e => { e.map = await load(e.texture, 0, THREE.NoColorSpace) }))
   await Promise.all([...over].map(async l => { l.map = await load(l.texture, 0, THREE.NoColorSpace) }))
 }
 
@@ -71,7 +77,7 @@ diffuseColor.rgb = overLinear(clamp(OVER_BLEND, 0.0, 1.0));
 const HOW = { mix: 'mix(under, over.rgb, overAlpha)', add: 'under + over.rgb * overAlpha', subtract: 'under - over.rgb * overAlpha' }
 
 /** Makes a material draw its overlay: dirt and shade on Mario Stadium's walls, for one. */
-export function layOver(mat: THREE.Material) {
+function overlayMaterial(mat: THREE.Material) {
   const o = mat.userData.overlay as Overlay | undefined
   if (!o?.picture.map || (o.mask && !o.mask.map)) return
   const alpha = (l: Layer) => l.alphaFromBrightness ? 'r' : 'a'
@@ -86,11 +92,40 @@ export function layOver(mat: THREE.Material) {
   }
 }
 
+// DisplayObject.c DOAddEnvMapStage transforms normals into view space,
+// generates UVs per vertex and blends in the stored (display) colour space.
+export function layOver(mat: THREE.Material) {
+  overlayMaterial(mat)
+  const env = mat.userData.environment as Environment | undefined
+  if (!env?.map) return
+  const previous = mat.onBeforeCompile
+  mat.defines = { ...mat.defines, C3_ENVIRONMENT: 1 }
+  mat.onBeforeCompile = (shader, renderer) => {
+    previous.call(mat, shader, renderer)
+    shader.uniforms.c3Environment = { value: env.map }
+    shader.uniforms.c3Strength = { value: env.strength / 255 }
+    shader.vertexShader = 'varying vec2 envCoords;\n' + shader.vertexShader.replace('#include <begin_vertex>', `
+      #include <begin_vertex>
+      envCoords = 0.5 + vec2(-0.5, 0.5) * normalize(normalMatrix * normal).xy;
+    `)
+    shader.fragmentShader = `
+      varying vec2 envCoords;
+      uniform sampler2D c3Environment;
+      uniform float c3Strength;
+    ` + shader.fragmentShader.replace('#include <color_fragment>', `
+      #include <color_fragment>
+      vec3 c3Base = sRGBTransferOETF(diffuseColor).rgb;
+      vec3 c3Result = mix(c3Base, texture2D(c3Environment, envCoords).rgb, c3Strength);
+      diffuseColor.rgb = mix(pow((c3Result+.055)/1.055,vec3(2.4)),c3Result/12.92,lessThanEqual(c3Result,vec3(.04045)));
+    `)
+  }
+}
+
 /** Frees a material and all its textures. */
 export function freeMaterial(mat: THREE.Material) {
   const { map, alphaMap } = mat as THREE.MeshBasicMaterial
   const { picture, mask } = (mat.userData.overlay ?? {}) as Partial<Overlay>
-  for (const t of [map, alphaMap, picture?.map, mask?.map]) t?.dispose()
+  for (const t of [map, alphaMap, picture?.map, mask?.map, (mat.userData.environment as Environment | undefined)?.map]) t?.dispose()
   mat.dispose()
 }
 

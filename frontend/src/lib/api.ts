@@ -81,9 +81,9 @@ export interface RosterSounds { entry: number; group: number | null; samples: { 
 export interface RosterFile { entry: number; role: string; kind: string; size: number; slot: number | null; textures: number; audio: number }
 export interface SoundGroup { entry: number; group: number | null; kind: string; character: string | null; stadium: string | null; name: string; samples: number; sfx: number; seconds: number }
 export interface StadiumFile { entry: number; textures: number; size: number; slots?: number[]; sky?: { rgb: number[]; night: boolean } | null; models?: { section: number; meshes: string[]; triangles: number; textures: number }[]; triangles?: number; sections?: number }
-export interface PropSpot { pos: number[]; rot: number; scale: number[] }
+export interface PropSpot { pos: number[]; rot: number; scale: number[]; panel?: { color: number; texture: number | null } }
 // a prop pack's model: `fixed` = the pack's own actor places it; `instances` = where game.rel stands its copies; `when` = the sky it is for
-export interface PropModel { title: string; section: number; meshes: string[]; triangles: number; textures: number; fixed: boolean; instances: PropSpot[]; when: 'day' | 'night' | null; banks: { key: string; name: string }[] }
+export interface PropModel { title: string; section: number; meshes: string[]; triangles: number; textures: number; fixed: boolean; instances: PropSpot[]; panel?: PropSpot['panel']; when: 'day' | 'night' | null; banks: { key: string; name: string }[] }
 export interface StadiumProp { entry: number; name: string; triangles: number; textures: number; models: PropModel[]; banks: BankInfo[] }
 export interface StadiumEntry { id: number; name: string; files: StadiumFile[]; thumb: number | null }
 export interface StadiumDetail extends StadiumEntry { props: StadiumProp[] }   // props: the park's prop pack (waves, Chain Chomps, barrels...)
