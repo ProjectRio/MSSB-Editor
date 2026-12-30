@@ -221,13 +221,23 @@ export interface SongPlan {
 
 /** An imported song as the game would play it, as WAV. */
 export async function songPreview(id: number, n: number, fd: FormData): Promise<Blob> {
-  const r = await fetch(`/api/entry/${id}/song/${n}/preview`, { method: 'POST', body: fd })
+  const r = await request(`/api/entry/${id}/song/${n}/preview`, { method: 'POST', body: fd })
   if (!r.ok) throw new Error((await r.json()).error)
   return r.blob()
 }
 
+/** `fetch`, with a form sent as bytes. On Windows, WebView2 leaves out what is in a file picked from
+    disk when a form holds it, so the editor would get an empty file. Send every form through here. */
+async function request(url: string, init?: RequestInit): Promise<Response> {
+  if (!(init?.body instanceof FormData)) return fetch(url, init)
+  const form = new Response(init.body)
+  const headers = new Headers(init.headers)
+  headers.set('content-type', form.headers.get('content-type') ?? '')   // names the form's boundary
+  return fetch(url, { ...init, headers, body: await form.arrayBuffer() })
+}
+
 async function j<T>(url: string, init?: RequestInit): Promise<T> {
-  const r = await fetch(url, init)
+  const r = await request(url, init)
   const d = await r.json()
   if (!r.ok && d && d.error) throw new Error(d.error)
   return d as T
