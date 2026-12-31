@@ -262,6 +262,7 @@ fn rebuilt_mesh(mm: &Mesh, shift: usize, name: String, attach: Option<u16>) -> M
                 tev: d.tev,
                 wrap: d.wrap,
                 look: d.look,
+                environment: d.environment.map(|(t, k)| (t + shift, k)),
                 picture: d.picture.clone().map(|p| c3::Picture {
                     texture: p.texture + shift,
                     ..p
@@ -304,6 +305,7 @@ fn textures_of(meshes: &[Mesh]) -> HashSet<usize> {
     let over = draws().filter_map(|d| d.overlay.as_ref());
     draws()
         .filter_map(|d| d.texture)
+        .chain(draws().filter_map(|d| d.environment.map(|(t, _)| t)))
         .chain(over.flat_map(|o| {
             std::iter::once(&o.picture)
                 .chain(&o.mask)

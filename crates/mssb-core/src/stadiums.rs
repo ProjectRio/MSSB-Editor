@@ -202,6 +202,8 @@ pub struct PropRow {
     /// the pack's own actor places it, away from the origin
     pub fixed: bool,
     pub instances: Vec<placement::Instance>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub panel: Option<placement::Panel>,
     /// "day" or "night" for a model with a twin, else null
     pub when: Option<&'static str>,
     pub banks: Vec<BankName>,
@@ -588,9 +590,13 @@ fn resize_rgb_bicubic(rgba: &[u8], w: usize, h: usize, out_w: usize, out_h: usiz
 /// The prop rows of a pack (Python `_prop_rows`).
 fn prop_rows(store: &Store, sid: usize, pack: &Entry) -> Result<Vec<PropRow>> {
     let summaries = store.models(pack)?;
-    let inst = game_rel_data(&store.game, &store.resolve_layout())
-        .map(|rel| placement::instances(&rel, sid))
-        .unwrap_or_default();
+    let data = game_rel_data(&store.game, &store.resolve_layout()).unwrap_or_default();
+    let mut inst = placement::instances(&data, sid);
+    let panels = if sid == 6 {
+        placement::toy_field(&data, store.game.release.key, &mut inst)
+    } else {
+        Default::default()
+    };
     let twins = placement::night_twins(sid);
     let banks = store.banks(pack)?;
     let mut rows = Vec::new();
@@ -655,6 +661,7 @@ fn prop_rows(store: &Store, sid: usize, pack: &Entry) -> Result<Vec<PropRow>> {
             textures: md.textures.len(),
             fixed,
             instances,
+            panel: panels.get(&sec).cloned(),
             when,
             banks: bank_names,
             title,

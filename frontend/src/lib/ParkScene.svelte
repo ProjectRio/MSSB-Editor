@@ -1,6 +1,8 @@
 <script lang="ts" module>
+  import type { PropSpot } from './api'
+  interface Face { file: number; panel: NonNullable<PropSpot['panel']> }
   /** A thing drawn in the park: every model of `urls` at one place. */
-  export interface SceneItem { id: string; urls: string[]; pos: number[]; rot: number; scale: number[]; area: number[][]; areaBad: boolean; aims: SceneAim[]; person?: string }   // person: a fielder, drawn as a figure with this name
+  export interface SceneItem { face?: Face; frame?: number; restingPlant?: boolean; id: string; urls: string[]; pos: number[]; rot: number; scale: number[]; area: number[][]; areaBad: boolean; aims: SceneAim[]; person?: string }   // person: a fielder, drawn as a figure with this name
   /** Directions it throws in: degrees with the clock from straight out, seen from above. */
   export interface SceneAim { from: number; spread: number; reach: number; colour: number }
   /** The corners of an area as one goes around it, whatever their own order. */
@@ -27,13 +29,15 @@
   import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js'
   import { urls, type ParkPoint } from './api'
   import { bend, fenceAt, type Bend } from './fence'
+  import { panelMap, stadiumLook, startFrame, type ParkView } from './stadiumScene'
   import { modelLoader } from './layers'
   import { collisionMesh, disposeScene, dress, isGlare, isSky, ViewCamera, type CollisionJson, type TagLegend } from './scene3d'
 
-  let { entry, items, scenery = [], points = [], layers, selected, mode, height, turn, animate = true, lit = true, legend = $bindable([]), names = $bindable({}), fence = null, onselect, onmove, oncorner, onfence, onkey }: {
+  let { park, entry, items, scenery = [], points = [], layers, selected, mode, height, turn, animate = true, lit = true, legend = $bindable([]), names = $bindable({}), fence = null, onselect, onmove, oncorner, onfence, onkey }: {
     entry: number
     items: SceneItem[]
-    scenery?: string[]              // models that stand where their file puts them
+    park: ParkView
+    scenery?: { url: string; section: number }[]              // models that stand where their file puts them
     points?: ParkPoint[]
     layers: Layers
     selected: string | null
@@ -87,13 +91,25 @@
     return p
   }
 
+  const maps = new Map<number, THREE.Texture>()
   /** A copy of a model, dressed, with its resting animation. */
-  function stand(g: GLTF, into: THREE.Group, mixers: THREE.AnimationMixer[]) {
+  function stand(g: GLTF, into: THREE.Group, mixers: THREE.AnimationMixer[], section?: number, item?: SceneItem) {
     const copy = SkeletonUtils.clone(g.scene)
     dress(copy, 1e5, { lit, wire: false })   // drawn after the park it stands in
+    if (section !== undefined) stadiumLook(copy, park, section)
+    if (item?.face) {
+      const { file, panel } = item.face
+      stadiumLook(copy, park, undefined, panel, panelMap(maps, file, panel.texture))
+    }
     into.add(copy)
     const clip = g.animations.find(a => IDLE.test(a.name)) ?? g.animations[0]
-    if (clip) { const m = new THREE.AnimationMixer(copy); m.clipAction(clip).play(); m.update(0); mixers.push(m) }
+    if (clip) {
+      const m = new THREE.AnimationMixer(copy)
+      m.clipAction(clip).play()
+      // Letters and backing plates share one pose. Lights and the sign loop.
+      m.setTime((item?.frame ?? startFrame(park.id, section)) / 30)
+      if (item?.frame === undefined) mixers.push(m)
+    }
   }
 
   onMount(() => {
@@ -169,6 +185,7 @@
       if (my !== loads || !alive) return
       if (field) scene.remove(field)
       dress(g.scene, 0, { lit, wire: false })
+      stadiumLook(g.scene, park)
       scene.add(g.scene)
       stands.field = at[0] ?? standNow(true)
       field = g.scene
@@ -308,13 +325,13 @@
   // the props that stand where their file puts them
   $effect(() => {
     if (!ready) return
-    const want = new Set(scenery)
+    const want = new Map(scenery.map(s => [s.url + '|' + park.night, s] as const))
     for (const g of [...sceneryRoot.children]) if (!want.has(g.name)) sceneryRoot.remove(g)
-    for (const url of want) {
-      if (sceneryRoot.children.some(g => g.name === url)) continue
-      const g = new THREE.Group(); g.name = url; g.userData.mixers = []
+    for (const [key, { url, section }] of want) {
+      if (sceneryRoot.children.some(g => g.name === key)) continue
+      const g = new THREE.Group(); g.name = key; g.userData.mixers = []
       sceneryRoot.add(g)
-      glb(url).then(m => { if (alive && g.parent) stand(m, g, g.userData.mixers) }, () => {})
+      glb(url).then(m => { if (alive && g.parent) stand(m, g, g.userData.mixers, section) }, () => {})
     }
   })
 
@@ -354,7 +371,9 @@
       if (!alive || h.key !== key) return
       h.group.clear(); h.mixers = []
       const inner = new THREE.Group()
-      for (const g of all) if (g) stand(g, inner, h.mixers)
+      for (const g of all) if (g) stand(g, inner, h.mixers, undefined, it)
+      // parkPlant_resetTransform / parkPlant_resetScale. Keep the edit handle at the actual position.
+      if (it.restingPlant) { inner.scale.setScalar(0.2); inner.position.y = -0.24 }
       if (it.person) figure(inner)
       // still something to click when there is nothing to draw
       if (!inner.children.length) inner.add(new THREE.Mesh(new THREE.OctahedronGeometry(1.2), new THREE.MeshBasicMaterial({ color: 0xe6b450 })))
@@ -383,7 +402,7 @@
     for (const it of items) {
       let h = holders.get(it.id)
       if (!h) { h = new Holder(); h.group.userData.id = it.id; holders.set(it.id, h); thingsRoot.add(h.group) }
-      const key = it.urls.join('|')
+      const key = it.urls.join('|') + (it.restingPlant ? '|rest' : '') + '|' + (it.frame ?? '')
       if (h.key !== key) build(h, it, key)
       h.group.position.fromArray(it.pos)
       h.group.rotation.set(0, it.rot * DEG, 0)

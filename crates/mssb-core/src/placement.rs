@@ -16,13 +16,15 @@
 //!     Bowser Castle  `thwompStaticValues` (+0x17514): six Thwomps, 18 up;
 //!                    +0x17704: two upright and six flat star panels
 //!     Wario Palace   `chompPlacementConfig` (+0x182C8): the two Chain Chomps;
+//!                    +0x18364: two hovering vanes;
 //!                    +0x185D0: eight bench plants;
 //!                    `sandStarPlacementConfig` (+0x18730): three sand stars
 //!     Yoshi Park     `parkPlantData` (+0x18ED0): six Piranha Plants
 //!     Peach's Garden `blocks` (+0x1BA98): sixteen floating blocks, 9-12 up
 //!     DK Jungle      `barrelLauncherDataStruct` (+0x1B884): the two cannons;
 //!                    `jungleKlaptrapData` (+0x1B9A4): three Klaptraps in the river
-//!     Toy Field      +0x19090: eight floor panels
+//!     Toy Field      +0x19090: eight floor panels, +0x19644: seven wedges,
+//!                    +0x196BC: the seven HOMERUN boards
 //!
 //! ```
 //! The tables are found by their first record's bytes, not by address, so every
@@ -99,6 +101,15 @@ pub fn tables(stadium: usize) -> &'static [Table] {
                 rot: Some(0x14),
                 scale: None,
             },
+            // sta_c2.c: the two hovering vanes, separate from the sand column.
+            Table {
+                first: (28.5, 7.0, 37.5),
+                stride: 0x34,
+                tag: 0x0C,
+                sections: &[(Section::Type(3), 11)],
+                rot: Some(0x10),
+                scale: Some(0x14),
+            },
             Table {
                 first: (37.4, 0.0, 8.0),
                 stride: 0x20,
@@ -165,9 +176,13 @@ pub fn tables(stadium: usize) -> &'static [Table] {
             tag: 0x10,
             sections: &[
                 (Section::Type(0), 2),
+                (Section::Type(1), 4),
                 (Section::Type(2), 6),
+                (Section::Type(3), 8),
                 (Section::Type(4), 10),
                 (Section::Type(5), 12),
+                (Section::Type(6), 14),
+                (Section::Type(7), 16),
             ],
             rot: Some(0x0C),
             scale: None,
@@ -190,6 +205,16 @@ pub struct Instance {
     pub pos: [f64; 3],
     pub rot: f64,
     pub scale: [f64; 3],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub panel: Option<Panel>,
+}
+
+/// The shared Toy Field plate gets a colour and sometimes a different
+/// texture each time the game draws it. The label is a separate model.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Panel {
+    pub color: u32,
+    pub texture: Option<u8>,
 }
 
 /// Python `_section`: the section a tag names, if any. The (type, copy) key wins over the type alone.
@@ -285,10 +310,19 @@ pub fn instances(rel_data: &[u8], stadium: usize) -> BTreeMap<u32, Vec<Instance>
                 },
                 None => [1.0, 1.0, 1.0],
             };
+            // Apply actor setup before the viewer's half-turn about X.
+            // sta_c5.c fn_3_F5C30 reverses both signs for the launchers.
+            let launcher = stadium == 5 && sec == 8;
+            let raised = launcher || (stadium == 2 && matches!(sec, 11 | 20 | 22 | 24));
             out.entry(sec).or_default().push(Instance {
-                pos: [x, -y, -z],
-                rot: -rot,
-                scale,
+                panel: None,
+                pos: [x, if raised { y } else { -y }, -z],
+                rot: if launcher { rot } else { -rot },
+                scale: if stadium == 2 && matches!(sec, 2 | 4) {
+                    [0.75; 3]
+                } else {
+                    scale
+                },
             });
             at += t.stride;
         }
@@ -299,6 +333,101 @@ pub fn instances(rel_data: &[u8], stadium: usize) -> BTreeMap<u32, Vec<Instance>
         }
     }
     out
+}
+
+// sta_c6.c stores the colour palette and the seven positions and angles
+// of each row separately. Use the release's symbols so edited values work.
+pub fn toy_field(
+    data: &[u8],
+    version: &str,
+    out: &mut BTreeMap<u32, Vec<Instance>>,
+) -> BTreeMap<usize, Panel> {
+    let mut panels = BTreeMap::new();
+    let Ok(index) = crate::srcindex::load(version) else {
+        return panels;
+    };
+    let table = |name: &str| {
+        let s = index
+            .symbols
+            .iter()
+            .find(|s| s.module == "game" && s.section == ".data" && s.name == name)?;
+        data.get(s.addr as usize..(s.addr + s.size) as usize)
+    };
+    let Some(colors) = table("toyFieldTypeColors") else {
+        return panels;
+    };
+    // The label determines the appearance of the shared frame. Each row
+    // contains three RGBA colours (miss, idle, hit). Keep the idle RGB.
+    for kind in 0..16 {
+        let base = 12 * (kind % 8) + 4;
+        let Some(c) = colors.get(base..base + 3) else {
+            break;
+        };
+        // toyField_setPanelTevMode selects different rainbow directions
+        // for circles and wedges. Plain plates already use texture 4.
+        let texture = match kind {
+            2 => Some(1),
+            10 => Some(0),
+            _ => None,
+        };
+        panels.insert(
+            2 + kind * 2,
+            Panel {
+                color: u32::from_be_bytes([0, c[0], c[1], c[2]]),
+                texture,
+            },
+        );
+    }
+    let row = |positions, angles| -> Option<Vec<Instance>> {
+        let pos = table(positions)?;
+        let rot = table(angles)?;
+        (0..7)
+            .map(|i| {
+                let (x, y, z) = be_vec3_at(pos, 12 * i)?;
+                let angle = be_f32_at(rot, 4 * i)?;
+                if ![x, y, z, angle].iter().all(|v| v.is_finite()) {
+                    return None;
+                }
+                Some(Instance {
+                    pos: [x, -y, -z],
+                    rot: -angle,
+                    scale: [1.; 3],
+                    panel: None,
+                })
+            })
+            .collect()
+    };
+    // The read-only preview uses the two-player set. ParkEditor assembles
+    // each layout from its editable rows and the same label palette.
+    if let (Some(kinds), Some(spots)) = (
+        table("toyFieldWallTypes2P"),
+        row("wallPanelPositions", "wallPanelAngles"),
+    ) {
+        for (&kind, spot) in kinds.iter().step_by(4).zip(spots) {
+            if !(8..16).contains(&kind) {
+                break;
+            }
+            out.entry(2 + 2 * u32::from(kind)).or_default().push(spot);
+        }
+    }
+    for (&label, panel) in &panels {
+        if let Some(spots) = out.get(&(label as u32)).cloned() {
+            let frame = if label < 18 { 55 } else { 57 };
+            out.entry(frame)
+                .or_default()
+                .extend(spots.into_iter().map(|mut spot| {
+                    spot.panel = Some(panel.clone());
+                    spot
+                }));
+        }
+    }
+    if let Some(spots) = row("propPositions", "propAngles") {
+        for (i, spot) in (0..7).zip(spots) {
+            out.entry(34 + i * 3).or_default().push(spot.clone());
+            out.entry(59).or_default().push(spot);
+        }
+    }
+    panels
 }
 
 #[cfg(test)]
@@ -364,6 +493,31 @@ mod tests {
         assert_eq!(got[&2][0].pos[0], 55.0);
         assert_eq!(got[&4][0].pos[0], -55.0);
         assert_eq!(got[&2][0].rot, -180.0);
+        assert_eq!(got[&2][0].scale, [0.75; 3]);
+    }
+
+    #[test]
+    fn toy_panel_palette_follows_the_release_and_label() {
+        for version in crate::srcindex::VERSIONS {
+            let index = crate::srcindex::load(version).unwrap();
+            let palette = index
+                .symbols
+                .iter()
+                .find(|s| s.name == "toyFieldTypeColors")
+                .unwrap();
+            let start = palette.addr as usize;
+            let mut data = vec![0; start + palette.size as usize];
+            let mut out = BTreeMap::new();
+            assert!(toy_field(&data[..start], version, &mut out).is_empty());
+            data[start + 28..start + 31].copy_from_slice(&[1, 2, 3]);
+            let faces = toy_field(&data, version, &mut out);
+            assert_eq!(faces[&6].color, 0x010203);
+            assert_eq!(faces[&22].color, faces[&6].color);
+            assert_eq!(faces[&6].texture, Some(1));
+            assert_eq!(faces[&22].texture, Some(0));
+            assert_eq!(faces[&10].texture, None);
+            assert!(out.is_empty());
+        }
     }
 
     #[test]

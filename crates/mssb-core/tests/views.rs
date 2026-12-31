@@ -303,3 +303,42 @@ fn every_file_the_game_loads_has_a_name_and_a_row() {
         "StadiumFiles[6] StadiumFiles[7] StadiumFiles[8]"
     );
 }
+
+#[test]
+fn stadium_actor_placements() {
+    let Some(st) = store() else { return };
+    let park = |id| mssb_core::stadiums::detail(&st, id).unwrap();
+    let placements = |id, section| {
+        park(id).props[0]
+            .models
+            .iter()
+            .find(|m| m.section == section)
+            .unwrap()
+            .instances
+            .clone()
+    };
+
+    let launchers = placements(5, 8);
+    assert_eq!(launchers.len(), 2);
+    assert!(launchers.iter().all(|p| p.pos[1] > 0.));
+    assert_eq!(placements(2, 11).len(), 2);
+    for section in [2, 4] {
+        assert_eq!(placements(2, section)[0].scale, [0.75; 3]);
+    }
+
+    // The floor and the outfield use different mystery maps, even at rest.
+    for (section, count, texture) in [(55, 8, 1), (57, 7, 0)] {
+        let faces = placements(6, section);
+        assert_eq!(faces.len(), count);
+        let maps: Vec<_> = faces
+            .iter()
+            .filter_map(|p| p.panel.as_ref().unwrap().texture)
+            .collect();
+        assert_eq!(maps, [texture; 2]);
+    }
+    let boards = placements(6, 59);
+    assert_eq!(boards.len(), 7);
+    for (i, board) in boards.iter().enumerate() {
+        assert_eq!(&placements(6, 34 + 3 * i)[0], board);
+    }
+}

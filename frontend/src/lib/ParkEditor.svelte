@@ -2,6 +2,7 @@
   // What stands in a park: a list of the things, the park in 3D and the selected one's settings.
   // Edits stay on this page until Save, which is one step for Undo.
   import { onMount, untrack } from 'svelte'
+  import { showLamp } from './stadiumScene'
   import { api, urls, type Can, type Fence, type FenceDraft, type FenceMove, type FenceProblem, type Park, type ParkAim, type ParkDrafts, type ParkExtras as Extras, type ParkKind, type ParkPart, type ParkRules, type PropModel, type StadiumDetail } from './api'
   import { app } from './state.svelte'
   import { go, to } from './router.svelte'
@@ -15,8 +16,9 @@
   import PartList from './PartList.svelte'
   import ParkScene, { around, type Layers, type SceneAim, type SceneFence, type SceneItem } from './ParkScene.svelte'
 
-  let { stadium, entry, night, park, onpark, copyOf = $bindable(null) }: {
+  let { stadium, entry, night, wallFrame, park, onpark, copyOf = $bindable(null) }: {
     stadium: StadiumDetail
+    wallFrame: number
     entry: number                   // the park's file that is shown
     night: boolean
     park: Park
@@ -43,6 +45,7 @@
   let situation = $state('fielders')   // when the fielders stand where they are shown
   let hidden = $state<Record<string, boolean>>({})
   let layers = $state<Layers>({ field: true, ground: false, foul: false, scenery: true, points: false })
+  let fullGrown = $state(false)
   let animate = $state(true)
   let lit = $state(true)
   let mode = $state<'move' | 'turn' | 'area'>('move')
@@ -319,7 +322,7 @@
     return sections.flatMap(s => { const p = models.get(s); return p && forSky(p.m) ? [p] : [] })
   }
   const covered = $derived(new Set(park.kinds.flatMap(k => k.models.flatMap(m => m[1]))))
-  const scenery = $derived(stadium.props.flatMap(p => p.models.filter(m => m.fixed && !covered.has(m.section) && forSky(m)).map(m => glb(p.entry, m))))
+  const scenery = $derived(stadium.props.flatMap(p => p.models.filter(m => m.fixed && !covered.has(m.section) && forSky(m) && showLamp(stadium.id, m.section, wallFrame)).map(m => ({ url: glb(p.entry, m), section: m.section }))))
   const AIMS = [0x5aa9ff, 0xff9a4f]
   const css = (n: number) => '#' + AIMS[n % 2].toString(16)
   const width = (a: ParkAim) => a.id + '.spread'
@@ -344,8 +347,18 @@
     i.areaAt = [...i.pos]
     i.shaped = true
   }
+  function sceneModels(k: ParkKind, i: Item, n: number) {
+    const parts = modelsOf(k, i, n)
+    const label = parts.find(p => p.m.panel)
+    return {
+      urls: parts.map(p => glb(p.file, p.m)),
+      face: label && { file: label.file, panel: label.m.panel! },
+      frame: k.id === 'letters' ? wallFrame : undefined,
+    }
+  }
   const items = $derived<SceneItem[]>(kinds.filter(k => !hidden[k.id]).flatMap(k => (drafts[k.id] ?? []).map((i, n) => ({
-    id: i.id, urls: modelsOf(k, i, n).map(p => glb(p.file, p.m)), pos: [...i.pos], rot: i.rot, scale: i.scale.map(s => s * k.size),
+    restingPlant: k.id === 'plants' && !fullGrown,
+    id: i.id, ...sceneModels(k, i, n), pos: [...i.pos], rot: i.rot, scale: i.scale.map(s => s * k.size),
     area: areaOf(i), areaBad: !!areaProblem(i), aims: aimsOf(k, i), person: k.situation ? k.names[n] : undefined,
   }))))
 
@@ -521,6 +534,7 @@
   {#each LAYERS as [id, label, help]}<label title={help}><input type="checkbox" bind:checked={layers[id]}> {label}</label>{/each}
   <span class="sep"></span>
   <label><input type="checkbox" bind:checked={animate}> Animated</label>
+  {#if stadium.id === 3}<label><input type="checkbox" bind:checked={fullGrown}> Full-grown plants</label>{/if}
   <label title="a soft light and a headlight on the camera; off shows the game's own shading alone"><input type="checkbox" bind:checked={lit}> Lighting</label>
   {#if park.situations.length}
     <label title="Where the fielders stand depends on what is going on">Fielders <select value={situation} onchange={e => showSituation(e.currentTarget.value)}>{#each park.situations as [id, name]}<option value={id}>{name}</option>{/each}</select></label>
@@ -537,7 +551,7 @@
 <div class="frame"><div class="editor">
   <div class="side list"><PartList groups={[...whole, ...fenceGroups, ...groups]} selected={selected ?? PARK + parkItem} preset={selected === null} onselect={id => select(id, true)} ontoggle={g => { if (g === 'fence') fenceShown = !fenceShown; else hidden[g] = !hidden[g] }} /></div>
   <div class="middle">
-    <ParkScene bind:this={view} bind:legend bind:names {entry} {items} {scenery} points={park.points} {layers} {selected} {animate} {lit}
+    <ParkScene bind:this={view} bind:legend bind:names park={{ id: stadium.id, night }} {entry} {items} {scenery} points={park.points} {layers} {selected} {animate} {lit}
       fence={sceneFence} onfence={drag}
       mode={onFence(selected) ? (here?.edit.ok ? 'move' : null) : kind?.edit.ok && !held ? mode : null} height={!!kind?.height.ok} turn={!!kind?.turn.ok}
       onselect={id => select(id)} onkey={key}
